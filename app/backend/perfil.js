@@ -18,6 +18,24 @@
  * Recarrega sozinho quando muda no disco (mtime), igual ao rag.js.
  */
 
+/* ⚠️ O `data/perfil.local.md` ficou PARADO de 25/09 a 11/11/2026 e, nesse
+   periodo, afirmava hospedagem em nuvem para quatro projetos que ja tinham
+   migrado para o servidor domestico, e chamava este sistema pelo nome antigo.
+
+   Isso nao e detalhe cosmetico: este bloco entra POR ULTIMO no system prompt,
+   logo com o maior peso, e o modelo repete o que esta aqui com total
+   confianca. Medido em 11/11, antes da correcao: perguntado como publicar, o
+   modelo respondeu com dois comandos de provedores que nao sao mais usados.
+   O RAG nem foi consultado; a mentira veio daqui.
+
+   **Projeto que muda de hospedagem, de nome ou de porta exige editar o
+   `data/perfil.local.md` junto.** A fonte de verdade e o `~/Dev/CLAUDE.md`.
+
+   ⚠️ E NAO explique a correcao dentro do .md: comentario HTML NAO e filtrado
+   por este parser e vaza inteiro para o prompt. Um aviso do tipo "antes dizia
+   X" carrega o proprio X para dentro do contexto, que e o oposto do objetivo.
+   Por isso esta nota mora aqui, no codigo, e nao la. */
+
 const fs = require("fs");
 const path = require("path");
 
