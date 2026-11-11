@@ -12,14 +12,25 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getEnvNumber } = require("./config");
 
 const INDICE_PATH = path.join(__dirname, "data", "indice-rag.json");
 
-// Quantos trechos entram no prompt e quanto texto no total. O contexto do 3B
-// e 4096 tokens: ~3600 chars de documento (~1000 tokens) deixa espaco para
-// prompt, historico e resposta.
-const TOP_K = 4;
-const MAX_CHARS_TOTAL = 3600;
+/* Quantos trechos entram no prompt e quanto texto no total.
+
+   Os padroes abaixo sao os do Qwen2.5-3B, cujo contexto e 4096 tokens: ~3600
+   chars de documento (~1000 tokens) deixa espaco para prompt, historico e
+   resposta.
+
+   ⚠️ Viraram ajustaveis em 2026-11-10 porque o modelo deixou de ser o teto.
+   Com um endpoint de 64k de contexto, 3600 chars desperdicam a janela e o modo
+   documentos responde com menos nota do que poderia. Subir exige medir: mais
+   trecho tambem significa mais prefill, e prefill e a parte cara.
+
+   Referencia grosseira: 1 token ~ 3,5 chars em portugues. 24000 chars ~ 7k
+   tokens, que num contexto de 64k continua folgado. */
+const TOP_K = getEnvNumber("RAG_TOP_K", 4, { min: 1, max: 32 });
+const MAX_CHARS_TOTAL = getEnvNumber("RAG_MAX_CHARS", 3600, { min: 500, max: 60000 });
 
 const K1 = 1.5;
 const B = 0.75;

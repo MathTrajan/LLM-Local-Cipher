@@ -17,14 +17,24 @@ const { getEnvString } = require("../config");
    DOIS MODELOS, COM ALTERNANCIA
    ═══════════════════════════════════════════════════════════
    O Cipher fala com uma LISTA de llama-server, em ordem de preferencia, e usa o
-   primeiro que responder. Hoje:
+   primeiro que responder.
 
-     1. Mac pela tailnet .... Qwen 3B, 22 a 24 tok/s (Metal)
-     2. Sentinel local ...... modelo pequeno, sempre de pe
+   ⚠️ Atualizado em 2026-11-10. Ate aqui este bloco descrevia
+   "1. Mac pela tailnet / 2. Sentinel local", e as duas pontas deixaram de
+   existir: o Cipher saiu do Sentinel em 04/11 e o 3B do Mac foi derrubado em
+   10/11 por decisao de usar so o PC. Comentario que descreve topologia morta
+   e pior que comentario nenhum.
 
-   Por que dois: o primario depende do Mac estar ligado, e antes disso toda
-   mensagem virava 503 quando ele estava fechado. O secundario roda no proprio
-   servidor e nao depende de mais nada.
+   Hoje:
+
+     1. PC de casa, pela tailnet ... Qwen3-Coder-30B-A3B, 64k de contexto
+     2. (vago) ..................... nao ha fallback
+
+   ⚠️ NAO HA SEGUNDO ENDPOINT, e isso e decisao, nao esquecimento: com o PC
+   desligado toda mensagem vira 503. O desenho e sob demanda porque o PC e
+   compartilhado e o modelo carregado prende 5-6 GB de VRAM e 18,6 GB de RAM.
+   Para repor rede de seguranca, basta subir o 3B do Mac e acrescenta-lo ao
+   fim de LOCAL_LLM_ENDPOINTS.
 
    ⚠️ Isto NAO contradiz a decisao de privacidade de 2026-08-18. Aquela proibia
    FALLBACK DE NUVEM (Groq): dado saindo para terceiro. Os dois endpoints aqui
@@ -64,6 +74,29 @@ function apelidoDe(url) {
   if (host === "127.0.0.1" || host === "localhost") return "local";
   return host;
 }
+/* ⚠️ O llama-server NAO TEM AUTENTICACAO POR PADRAO: quem alcanca a porta tem
+   inferencia livre, e o llama.cpp ja teve CVE de RCE em parsing de GGUF.
+
+   Enquanto o endpoint era 127.0.0.1 isso nao importava. Passou a importar em
+   2026-11-10, quando a inferencia saiu para o PC e o trafego passou a cruzar a
+   tailnet. O WireGuard autentica a MAQUINA; a chave abaixo autentica a
+   APLICACAO, que e outra camada: um segundo processo no PC, ou qualquer
+   dispositivo da tailnet, nao deve poder consumir o modelo por engano.
+
+   Sobe o llama-server do outro lado com a MESMA chave:
+     --api-key "<valor de LOCAL_LLM_API_KEY>"
+
+   Vazio (o caso do loopback) nao manda header nenhum e nada muda. */
+const API_KEY = getEnvString("LOCAL_LLM_API_KEY", "");
+
+/** Cabecalhos de toda requisicao. Em um lugar so para nao esquecer um fetch. */
+function cabecalhos(extra = {}) {
+  return {
+    ...extra,
+    ...(API_KEY ? { Authorization: `Bearer ${API_KEY}` } : {}),
+  };
+}
+
 // O llama-server aceita qualquer nome de modelo: ele serve o unico GGUF carregado.
 const MODEL = getEnvString("LOCAL_LLM_MODEL") || "local";
 const TIMEOUT_MS = Number(getEnvString("LOCAL_LLM_TIMEOUT_MS", "120000")) || 120000;
@@ -92,7 +125,7 @@ async function postJson(path, body, timeoutMs = null) {
   try {
     const res = await fetch(`${enderecoAtual()}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: cabecalhos({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -180,7 +213,7 @@ async function chatStream(messages, options = {}, onDelta = () => {}) {
   try {
     const res = await fetch(`${enderecoAtual()}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: cabecalhos({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         model: options.model || MODEL,
         messages,
@@ -330,7 +363,7 @@ async function healthCheck() {
     const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
     try {
       const url = alvo.replace(/\/v1$/, "") + "/health";
-      const res = await fetch(url, { signal: controller.signal });
+      const res = await fetch(url, { headers: cabecalhos(), signal: controller.signal });
       if (!res.ok) continue;
       const data = await res.json().catch(() => null);
       if (data?.status !== "ok") continue;
@@ -362,7 +395,7 @@ async function infoModelo() {
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
     const url = enderecoAtual().replace(/\/v1$/, "") + "/props";
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await fetch(url, { headers: cabecalhos(), signal: controller.signal });
     if (!res.ok) return {};
     const data = await res.json();
 
@@ -396,7 +429,7 @@ async function modeloCarregado() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
-    const res = await fetch(`${enderecoAtual()}/models`, { signal: controller.signal });
+    const res = await fetch(`${enderecoAtual()}/models`, { headers: cabecalhos(), signal: controller.signal });
     if (!res.ok) return null;
     const data = await res.json();
     const primeiro = data?.models?.[0] || data?.data?.[0];
