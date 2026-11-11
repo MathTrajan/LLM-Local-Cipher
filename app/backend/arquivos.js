@@ -24,6 +24,7 @@ const { getEnvString } = require("./config");
 const jrxml = require("./jrxml");
 const montadorA2O = require("./montador-a2o");
 const a2oOficial = require("./a2o-oficial");
+const aprendizado = require("./aprendizado");
 
 /** Expande ~ no comeco do caminho, como o shell faz. */
 function expandirTil(valor) {
@@ -1099,12 +1100,46 @@ async function gerarFichaA2O({ base, saida } = {}) {
   await fsp.mkdir(path.dirname(alvo), { recursive: true });
   await fsp.writeFile(alvo, resultado.xml, "utf8");
 
+  /* Confere o que acabou de sair e, reprovando, grava a LICAO sozinho.
+     Este e o unico ponto do aprendizado que nao depende de o modelo se
+     auto-avaliar, e por isso e o mais confiavel: modelo que nao percebeu o erro
+     tambem nao vai classificar o erro. Aqui quem julga e o
+     `_conferir_padrao.py` da equipe, com criterio objetivo.
+
+     ⚠️ So vale para arquivo gerado AGORA. Reprovacao de .jrxml preexistente NAO
+     e erro do Cipher: a Requisicao e a Listagem de Vencimentos reprovam de
+     proposito, por serem anteriores ao padrao (ver o comentario de `conferir`).
+     Gravar licao a partir delas encheria a camada quente de erro que nunca foi
+     cometido, que e pior que nao gravar nada.
+
+     Falha do proprio conferidor (sem venv, sem Pillow) NAO derruba a entrega: o
+     arquivo do usuario ja esta no disco e a conferencia e um extra. */
+  let conferencia = null;
+  try {
+    const r = await a2oOficial.conferir(alvo);
+    conferencia = { aprovado: r.aprovado, saida: r.saida.slice(0, 600) };
+
+    if (!r.aprovado) {
+      const primeira = r.saida.split("\n").find((l) => /reprov|erro|falh|divergen/i.test(l));
+      aprendizado.registrar({
+        nivel: "licao",
+        texto:
+          `gerei a ficha "${resultado.base}" e o conferidor oficial reprovou ` +
+          `(${(primeira || r.saida).trim().slice(0, 110)}), confira a saida do ` +
+          `_conferir_padrao.py antes de entregar ficha dessa base`,
+      });
+    }
+  } catch (erro) {
+    conferencia = { aprovado: null, erro: erro.message.slice(0, 200) };
+  }
+
   return {
     caminho: relativo(alvo),
     bytes: resultado.bytes,
     base: resultado.base,
     composicao: resultado.composicao,
     pastaNoRepo: resultado.pasta,
+    conferencia,
     nota:
       "Gerado pelo gerador oficial da A2O (agents/), topbar e paleta do _ficha.py. " +
       "O teste real e emitir no servidor: nao afirme que passou.",
