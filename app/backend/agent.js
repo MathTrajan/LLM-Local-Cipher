@@ -15,6 +15,7 @@ const localProvider = require("./providers/local");
 const arquivos = require("./arquivos");
 const jrxml = require("./jrxml");
 const perfil = require("./perfil");
+const aprendizado = require("./aprendizado");
 const { getEnvNumber, getEnvFlag } = require("./config");
 
 // A memória vem do navegador a cada requisição (o servidor não guarda nada).
@@ -95,6 +96,22 @@ function getCipherSystemPrompt(memoria = [], trechos = [], listagemArquivos = nu
   // Protheus, Power BI") contra o que o perfil afirmava. Modelo pequeno da mais
   // peso ao que esta mais perto da pergunta do que a uma regra declarada.
   const blocoPerfil = perfil.bloco({ completo: !options.docs });
+
+  /* As licoes vao DEPOIS do perfil, na ultima posicao do prompt, e isso e
+     deliberado por dois motivos independentes que apontam para o mesmo lugar:
+
+     1. O mesmo efeito de peso medido acima para o perfil. Licao e regra que o
+        modelo tem que lembrar de aplicar, logo precisa da posicao mais forte.
+     2. Estourar o contexto NAO da erro: o llama.cpp descarta o INICIO do
+        prompt em silencio. Com contexto real de 32768 tokens e um orcamento
+        que ja chega a ~5800 de prompt mais ~5700 de RAG, a licao no topo seria
+        a primeira coisa descartada, sem log. O sintoma seria o erro voltando a
+        acontecer, que e exatamente o que esta memoria existe para impedir.
+
+     ⚠️ NAO mover para cima nem no modo documentos. Diferente do perfil, a
+     camada quente entra inteira nos dois modos: ela tem teto proprio de 5400
+     chars (aprendizado.js) justamente para poder entrar sempre. */
+  const blocoLicoes = aprendizado.blocoLicoes();
   const blocoMemoria = fatos.length
     ? `
 
@@ -127,7 +144,7 @@ Precisão:
 
 Formatação:
 - Não use travessão (—) em frase. Reescreva com ponto, dois-pontos, vírgula ou parênteses. Esta é uma regra fixa do Matheus e vale para tudo que ele lê.
-- Nada de emoji, a menos que ele use primeiro.${blocoMemoria}${listagemArquivos ? blocoArquivos(listagemArquivos) : ""}${blocoDocumentos(trechos)}${blocoPerfil}`,
+- Nada de emoji, a menos que ele use primeiro.${blocoMemoria}${listagemArquivos ? blocoArquivos(listagemArquivos) : ""}${blocoDocumentos(trechos)}${blocoPerfil}${blocoLicoes}`,
   };
 }
 
@@ -844,6 +861,133 @@ function parsearFatos(texto) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// APRENDIZADO ENTRE CONVERSAS
+// ─────────────────────────────────────────────────────────────
+
+/* ⚠️ Este prompt e separado do PROMPT_EXTRACAO de proposito, e juntar os dois
+   seria um erro: extrair FATO sobre o usuario e extrair LICAO sobre o proprio
+   trabalho sao tarefas com criterios opostos. Fato e sobre quem ele e; licao e
+   sobre o que o Cipher fez de errado. Num prompt unico o modelo mistura os dois
+   e grava "o usuario pediu uma ficha" como licao, que e ruido puro.
+
+   O retorno vazio e o caso COMUM, nao a excecao. A maioria das trocas de chat
+   nao ensina nada durável, e a instrucao insiste nisso porque modelo tende a
+   justificar a propria chamada produzindo alguma coisa. Memoria que aceita
+   qualquer linha deixa de ser lida. */
+const PROMPT_APRENDIZADO = `Você analisa uma troca de chat e extrai o que deve ser GRAVADO na memória de longo prazo do assistente.
+
+Três níveis, e o nível decide onde a linha é guardada:
+
+- "licao": o assistente ERROU nesta troca e o usuário corrigiu, reclamou, ou o resultado foi reprovado. Escreva o erro e a correção: "errei X porque Y, faça Z".
+- "acerto": uma abordagem funcionou e vale repetir em caso parecido. Escreva o que funcionou e por quê.
+- "fronteira": algo ficou sem resolver, travou, ou o assistente não soube. Escreva o que é e onde travou.
+
+NÃO GRAVE (responda [] nesses casos, que são a maioria):
+- Pergunta respondida normalmente, sem erro e sem descoberta.
+- Fato sobre o usuário (nome, profissão, preferência). Isso tem outro lugar.
+- Resumo do que foi conversado, ou elogio do usuário.
+- Detalhe que só vale nesta conversa (nome de arquivo pontual, valor específico pedido).
+- Conteúdo técnico genérico que o assistente já deveria saber.
+
+Regras de escrita:
+- Português, uma frase por linha, no máximo 200 caracteres.
+- Específico o suficiente para mudar uma decisão futura. "Ser mais cuidadoso" não serve.
+- Nunca inclua senha, token, chave, e-mail nem caminho com credencial.
+
+Responda SOMENTE um array JSON, sem markdown e sem explicação, no formato:
+[{"nivel":"licao","texto":"...","reincideDe":null}]
+
+REINCIDÊNCIA: se a lista de lições já registradas for mostrada e o erro desta troca for o MESMO erro de uma delas (mesmo que descrito com outras palavras), ponha o número dela em "reincideDe". Isso é mais importante que o texto: lição repetida não deve virar linha nova. Sem relação com nenhuma, use null.
+
+Se não houver nada durável para gravar, responda [].`;
+
+/**
+ * Destila o aprendizado de uma troca e grava na camada do nivel.
+ *
+ * Melhor esforco, igual a extracao de memoria: modelo fora do ar, JSON inválido
+ * ou nivel desconhecido viram lista vazia. Aprendizado e um extra e NUNCA pode
+ * derrubar o chat nem atrasar a resposta (por isso o front chama isto depois de
+ * receber a resposta, nao antes).
+ */
+async function destilarAprendizado({ pergunta, resposta }) {
+  const vivo = await localProvider.healthCheck();
+  if (!vivo) return { gravados: [], motivo: "MODELO_FORA" };
+
+  /* As licoes ja registradas vao no pedido para o modelo poder apontar
+     reincidencia por NUMERO. Sem esta lista ele nao tem como saber que o erro
+     desta troca e o mesmo de duas semanas atras, e a deteccao cairia so na
+     comparacao lexical, que erra quando a frase e reescrita (ver o comentario
+     de `registrar` em aprendizado.js).
+
+     Custo: as licoes entram duas vezes no orcamento quando esta rota roda (uma
+     no prompt do chat, outra aqui). Cabe porque sao duas inferencias separadas,
+     nao a mesma, e esta roda com o chat ja respondido. */
+  const existentes = aprendizado.listarLicoes();
+  const lista = existentes.length
+    ? `\n\nLições já registradas (use o número em "reincideDe" se o erro desta troca for o mesmo):\n${existentes
+        .map((l) => `${l.n}. ${l.texto}${l.vezes > 1 ? ` [já repetido ${l.vezes}x]` : ""}`)
+        .join("\n")}`
+    : "";
+
+  const troca = `Usuário: ${pergunta}\n\nAssistente: ${resposta}${lista}`;
+
+  let bruto;
+  try {
+    const result = await localProvider.chat(
+      [
+        { role: "system", content: PROMPT_APRENDIZADO },
+        { role: "user", content: troca },
+      ],
+      { maxTokens: 400, temperature: 0 }
+    );
+    bruto = result.text;
+  } catch (erro) {
+    console.error("[Cipher] Destilacao de aprendizado falhou:", erro.message);
+    return { gravados: [], motivo: "ERRO_MODELO" };
+  }
+
+  const itens = parsearAprendizado(bruto);
+  const gravados = [];
+
+  for (const item of itens) {
+    const r = aprendizado.registrar(item);
+    if (r.acao !== "ignorada") gravados.push({ ...r, nivel: item.nivel });
+  }
+
+  return { gravados, avaliados: itens.length };
+}
+
+/** Acha o array JSON de objetos {nivel, texto}. Mesmo cuidado do parsearFatos. */
+function parsearAprendizado(texto) {
+  const m = String(texto || "").match(/\[[\s\S]*\]/);
+  if (!m) return [];
+
+  let arr;
+  try {
+    arr = JSON.parse(m[0]);
+  } catch (_) {
+    return [];
+  }
+  if (!Array.isArray(arr)) return [];
+
+  const NIVEIS = new Set(["licao", "acerto", "fronteira"]);
+  return arr
+    .filter((o) => o && typeof o === "object")
+    .map((o) => ({
+      nivel: String(o.nivel || "").toLowerCase().trim(),
+      texto: String(o.texto || "").replace(/\s+/g, " ").trim(),
+      // Modelo as vezes devolve o numero como string ou como 0 para "nenhuma".
+      reincideDe: Number.isFinite(Number(o.reincideDe)) && Number(o.reincideDe) >= 1
+        ? Math.trunc(Number(o.reincideDe))
+        : null,
+    }))
+    .filter((o) => NIVEIS.has(o.nivel) && o.texto.length >= 12)
+    // Teto por troca: uma conversa que "aprende" 10 coisas quase sempre esta
+    // produzindo ruido, e o teto da camada quente e disputado.
+    .slice(0, 3);
+}
+
+// ─────────────────────────────────────────────────────────────
 // HEALTH CHECK E HELPERS
 // ─────────────────────────────────────────────────────────────
 
@@ -887,9 +1031,13 @@ module.exports = {
   processMessage,
   processMessageStream,
   extrairFatos,
+  destilarAprendizado,
   checkProvidersHealth,
   getCipherSystemPrompt,
   AgentError,
+  /* Exportado para teste: parsear o JSON do modelo e o ponto que falha calado
+     se o formato mudar, e nao da para cobrir sem subir o modelo. */
+  parsearAprendizado,
   /* Exportados para `scripts/testar-relatorio.js`. As tres decisoes que fizeram
      um pedido de cliente terminar sem arquivo moram nelas, e nenhuma dava para
      testar sem subir o modelo. */

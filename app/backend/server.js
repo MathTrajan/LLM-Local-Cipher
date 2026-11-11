@@ -13,6 +13,7 @@ const agent = require("./agent");
 const localProvider = require("./providers/local");
 const rag = require("./rag");
 const perfil = require("./perfil");
+const aprendizado = require("./aprendizado");
 const arquivos = require("./arquivos");
 const auth = require("./auth");
 
@@ -551,6 +552,43 @@ api.post("/memoria/extrair", memoriaRateLimiter, async (req, res) => {
 });
 
 /**
+ * Destila o aprendizado de uma troca e grava na memoria de longo prazo.
+ *
+ * ⚠️ Escreve em disco SEM clique do usuario, e isso e uma excecao consciente a
+ * regra de que nada e gravado sem confirmacao. O que sustenta a excecao e o
+ * alcance, nao a confianca no modelo: aqui so se grava em `data/*.local.md`,
+ * que sao tres arquivos de linha curta com teto, fora do acervo do usuario e
+ * fora da sandbox de `CIPHER_ARQUIVOS_RAIZ`. Nenhum arquivo dele pode ser
+ * tocado por esta rota. Pedir clique para cada licao mataria o recurso: o valor
+ * dele esta em acumular sozinho, conversa a conversa.
+ *
+ * Melhor esforco, como a extracao de memoria: qualquer falha vira lista vazia.
+ * O front chama DEPOIS de receber a resposta porque o llama-server atende uma
+ * requisicao por vez, e destilar antes atrasaria a resposta na tela.
+ */
+api.post("/aprender", memoriaRateLimiter, async (req, res) => {
+  const { pergunta, resposta } = req.body;
+
+  const valida = (v) => typeof v === "string" && v.trim().length > 0 && v.length <= 8000;
+  if (!valida(pergunta) || !valida(resposta)) {
+    return res
+      .status(400)
+      .json({ error: "Troca invalida.", code: "INVALID_EXCHANGE", gravados: [] });
+  }
+
+  try {
+    const r = await agent.destilarAprendizado({
+      pergunta: pergunta.trim(),
+      resposta: resposta.trim(),
+    });
+    return res.json(r);
+  } catch (err) {
+    console.error("[/api/aprender] Erro:", err.message);
+    return res.json({ gravados: [] });
+  }
+});
+
+/**
  * Executa uma proposta ja registrada. E o unico ponto do sistema que escreve
  * em disco a pedido do modelo, e so roda depois do clique do usuario.
  * A proposta e consumida: um clique, uma execucao.
@@ -693,6 +731,11 @@ api.get("/health", async (req, res) => {
       activeProvider: status.local ? "local" : null,
       docs: rag.info(),
       perfil: perfil.info(),
+      /* Contagem das tres camadas de memoria. Esta no /health porque o modo de
+         falha aqui e CALADO: memoria que parou de ser gravada nao da erro, e o
+         sintoma (o Cipher repetindo um erro antigo) e indistinguivel de modelo
+         ruim. Numero de licoes que nao cresce ao longo das sessoes e o sinal. */
+      aprendizado: aprendizado.info(),
       arquivos: { raiz: arquivos.RAIZ },
       /* Qual dos endpoints respondeu. Sem isto nao ha como saber, olhando a
          tela, que a resposta veio do modelo pequeno do servidor em vez do 3B do
