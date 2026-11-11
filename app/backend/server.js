@@ -368,6 +368,68 @@ function registrarPropostas(toolCalls, finishReason) {
   return saida;
 }
 
+/* ─────────────────────────────────────────────────────────────
+   AUTONOMIA GRADUADA: agir no seguro, confirmar o irreversivel
+   ─────────────────────────────────────────────────────────────
+   Pedido de 2026-11-11: "confirmar so o importante, nao precisa aparecer muita
+   coisa na conversa, igual no Claude Code". E o modelo de permissao daqui:
+   ler e criar passam direto; o que destroi pede confirmacao.
+
+   Criar NAO e destrutivo neste app, e isso e propriedade do codigo, nao
+   otimismo: `criar_arquivo` usa flag `wx` e falha se o arquivo existir, e tanto
+   o montador como o gerador oficial recusam gravar por cima de .jrxml que nao
+   saiu daqui (SOBRESCREVERIA_ORIGEM). Entao auto-executar criacao nao pode
+   perder trabalho do usuario. `apagar_arquivo` e `editar_arquivo` continuam
+   pedindo o clique.
+
+   ⚠️ DESLIGADO atras de proxy por padrao. Em producao o Cipher esta exposto na
+   internet atras de uma senha, e lá o clique no card e a ultima barreira entre
+   "o modelo se confundiu" e escrita em disco. Ligar vale a pena no Mac, onde o
+   dono e o unico usuario; em producao exige decisao explicita por
+   CIPHER_AUTONOMIA=1. */
+const AUTONOMIA = (() => {
+  const bruto = getEnvString("CIPHER_AUTONOMIA", "");
+  if (bruto !== "") return bruto === "1";
+  return !ATRAS_DE_PROXY; // local liga; producao exige decisao explicita
+})();
+
+/**
+ * Executa as acoes nao destrutivas e devolve a lista com o resultado dentro.
+ *
+ * A acao executada volta com `id: null` de proposito: sem id o front nao
+ * desenha botao de confirmar, e `/api/arquivos/executar` nao tem o que repetir
+ * (um id vale uma execucao).
+ */
+async function executarAutomaticas(acoes) {
+  if (!AUTONOMIA) return acoes;
+
+  const saida = [];
+  for (const acao of acoes) {
+    if (!acao.id || acao.destrutiva) {
+      saida.push(acao);
+      continue;
+    }
+    try {
+      const resultado = await arquivos.executarFerramenta(acao.ferramenta, acao.args);
+      propostas.delete(acao.id);
+      saida.push({ ...acao, id: null, executada: true, resultado });
+    } catch (erro) {
+      /* Falha NAO vira card silencioso: o usuario tem de saber que a acao foi
+         tentada e recusada, com o motivo. Guardar a proposta para um clique
+         posterior so repetiria o mesmo erro. */
+      propostas.delete(acao.id);
+      saida.push({
+        ...acao,
+        id: null,
+        executada: false,
+        erro: erro.message,
+        codigo: erro.codigo || null,
+      });
+    }
+  }
+  return saida;
+}
+
 api.post("/chat", chatRateLimiter, async (req, res) => {
   const corpo = validarCorpoDeChat(req, res);
   if (!corpo) return;
@@ -382,7 +444,9 @@ api.post("/chat", chatRateLimiter, async (req, res) => {
       latencyMs: response.latencyMs,
       usage: response.usage || null,
       fontes: fontesDe(corpo.trechos),
-      acoes: registrarPropostas(response.toolCalls, response.finishReason),
+      acoes: await executarAutomaticas(
+        registrarPropostas(response.toolCalls, response.finishReason)
+      ),
       timestamp: response.timestamp,
     });
   } catch (err) {
@@ -437,13 +501,18 @@ api.post("/chat/stream", chatRateLimiter, async (req, res) => {
       }
     );
 
+    /* As acoes automaticas rodam ANTES do evento `fim`, e o `fim` ja sai com o
+       resultado. Mandar o `fim` primeiro e um segundo evento depois obrigaria o
+       front a remontar o card, e o SSE pode fechar no meio. */
     enviar("fim", {
       provider: response.provider,
       model: response.model,
       latencyMs: response.latencyMs,
       usage: response.usage || null,
       fontes: fontesDe(corpo.trechos),
-      acoes: registrarPropostas(response.toolCalls, response.finishReason),
+      acoes: await executarAutomaticas(
+        registrarPropostas(response.toolCalls, response.finishReason)
+      ),
       timestamp: response.timestamp,
     });
   } catch (err) {

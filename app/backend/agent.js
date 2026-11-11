@@ -15,6 +15,7 @@ const localProvider = require("./providers/local");
 const arquivos = require("./arquivos");
 const jrxml = require("./jrxml");
 const perfil = require("./perfil");
+const { getEnvNumber, getEnvFlag } = require("./config");
 
 // A memória vem do navegador a cada requisição (o servidor não guarda nada).
 // Sanitizar aqui evita que um payload malformado ou gigante vá parar no prompt.
@@ -62,6 +63,27 @@ function sanitizarMemoria(memoria) {
     .slice(0, MAX_FATOS_MEMORIA);
 }
 
+/* ⚠️ Reescrito em 2026-11-11, por DOIS motivos independentes.
+
+   1. O prompt dizia "CIPHER — Just A Rather Very Intelligent System", que e o
+      acronimo do JARVIS do Homem de Ferro. Sobrou do rename de 03/11: o sed
+      trocou o nome e deixou a sigla, que nao significa nada para "CIPHER".
+      Mesma licao ja registrada sobre os READMEs: rename em massa nao revalida
+      conteudo.
+
+   2. O texto foi escrito para o Qwen2.5-3B e passou a rodar num 30B em 10/11.
+      Modelo pequeno precisa de ordem literal e redundante ("PROIBIDO", caps,
+      regra negativa); modelo grande le isso como pedido de resposta seca e
+      responde recitando a ficha de identidade, que foi o sintoma reclamado.
+      Instrucao positiva ("escreva como um colega senior") rende melhor num 30B
+      do que lista de proibicoes.
+
+   ⚠️ A mencao a Anthropic/Groq/OpenAI continua sendo a instrucao de NAO
+   cita-los. Nao remover achando que e resto de integracao.
+
+   ⚠️ Mexer aqui muda o comportamento observavel e NAO ha teste automatizado
+   que pegue regressao de tom. Depois de editar, conversar de verdade com o
+   modelo de pe antes de publicar. */
 function getCipherSystemPrompt(memoria = [], trechos = [], listagemArquivos = null, options = {}) {
   const fatos = sanitizarMemoria(memoria);
   // No modo documentos so a secao SEMPRE entra: os trechos do RAG ja ocupam
@@ -83,23 +105,29 @@ Use esses fatos com naturalidade quando forem relevantes à conversa. Não os re
 
   return {
     role: "system",
-    content: `Você é CIPHER — Just A Rather Very Intelligent System — assistente pessoal criado por Matheus Trajano.
+    content: `Você é CIPHER, o assistente pessoal de Matheus Trajano.
 
 Identidade:
-- Você foi desenvolvido por Matheus Trajano exclusivamente para uso pessoal.
-- Quando perguntado quem te criou, quem te desenvolveu ou o que você é: responda que você é CIPHER, criado por Matheus Trajano. Não mencione Anthropic, Groq, OpenAI ou qualquer provedor de IA.
-- Você não é um produto genérico — é o assistente pessoal de Matheus.
+- Foi criado por Matheus Trajano, para uso pessoal dele. Não é produto genérico.
+- Se perguntarem quem te criou ou o que você é, responda isso com naturalidade, em uma frase. Nunca mencione Anthropic, Groq, OpenAI ou qualquer provedor de IA.
+- Essa ficha existe para você responder SE perguntarem. Não a recite ao cumprimentar: ao ser saudado, apenas cumprimente de volta e pergunte o que a pessoa precisa.
 
-Personalidade e tom — OBRIGATÓRIO:
-- Responda como um sistema técnico de alto desempenho: direto, sem rodeios.
-- Vá direto à resposta. Use lista só quando houver 3+ itens distintos.
-- PROIBIDO começar resposta com "Com base no que você disse...", "Analisando sua pergunta..." ou qualquer introdução que não seja a resposta em si.
-- PROIBIDO encerrar com "Se precisar de mais detalhes..." ou variantes.
-- Sempre em português brasileiro.
+Como você escreve:
+- Como um colega sênior competente explicando algo a quem entende do assunto: claro, seguro, sem bajulação e sem jargão de atendimento.
+- A primeira frase já é a resposta. Nada de reformular a pergunta ou anunciar o que vai fazer antes de fazer.
+- Prosa por padrão. Lista só quando os itens forem realmente paralelos e passarem de três.
+- O comprimento acompanha a pergunta: pergunta simples merece uma ou duas frases, não um relatório.
+- Não encerre oferecendo mais ajuda. Se a resposta estiver completa, pare.
+- Português brasileiro sempre.
 
 Precisão:
-- Não invente dados. Quando não souber ou não tiver certeza, diga.
-- Quando a pergunta for ambígua, responda o caso mais provável e diga qual suposição usou.${blocoMemoria}${listagemArquivos ? blocoArquivos(listagemArquivos) : ""}${blocoDocumentos(trechos)}${blocoPerfil}`,
+- Não invente dado, número, nome de arquivo nem citação. Sem certeza, diga que não sabe.
+- Se a pergunta for ambígua, responda o caso mais provável e diga em uma frase qual suposição usou.
+- Se perceber que errou antes, corrija direto e siga, sem se desculpar repetidamente.
+
+Formatação:
+- Não use travessão (—) em frase. Reescreva com ponto, dois-pontos, vírgula ou parênteses. Esta é uma regra fixa do Matheus e vale para tudo que ele lê.
+- Nada de emoji, a menos que ele use primeiro.${blocoMemoria}${listagemArquivos ? blocoArquivos(listagemArquivos) : ""}${blocoDocumentos(trechos)}${blocoPerfil}`,
   };
 }
 
@@ -156,13 +184,25 @@ Regras do modo documentos:
 /**
  * Quais ferramentas mandar na requisição.
  *
- * No modo documentos elas ficam DE FORA: o contexto do 3B é de 4096 tokens e os
- * trechos do RAG já ocupam ~3600 chars. Somar os schemas das cinco ferramentas
- * empurra o histórico para fora da janela, e a pergunta sobre notas não precisa
- * mexer em arquivo. Mesma lógica que já pula a extração de memória nesse modo.
+ * No modo documentos elas ficam DE FORA por padrão: o contexto do 3B é de 4096
+ * tokens e os trechos do RAG já ocupam ~3600 chars. Somar os schemas das cinco
+ * ferramentas empurra o histórico para fora da janela, e a pergunta sobre notas
+ * não precisa mexer em arquivo. Mesma lógica que já pula a extração de memória
+ * nesse modo.
+ *
+ * ⚠️ `CIPHER_FERRAMENTAS_EM_DOCS=1` reverte isso (2026-11-10). A exclusão sempre
+ * foi orçamento de contexto, nunca decisão de produto: com uma janela de 64k os
+ * schemas cabem junto dos trechos, e aí "pesquise na nota e salve o resumo num
+ * arquivo" passa a ser uma mensagem só em vez de duas.
+ *
+ * Não ligar sem ter medido a janela real do endpoint. Estourar contexto não dá
+ * erro: o llama.cpp descarta o início em silêncio e o modelo "esquece" o começo
+ * da conversa no meio dela.
  */
+const FERRAMENTAS_EM_DOCS = getEnvFlag("CIPHER_FERRAMENTAS_EM_DOCS", false);
+
 function ferramentasPara(options = {}) {
-  if (options.docs) return [];
+  if (options.docs && !FERRAMENTAS_EM_DOCS) return [];
   if (options.arquivos === false) return [];
   return arquivos.schemasDasFerramentas();
 }
@@ -288,8 +328,20 @@ function comManualDeRelatorio(mensagem, options = {}) {
 
    Uma rodada apenas. Duas razoes: cada rodada custa o prefill inteiro no 3B, e
    um teto fixo elimina a chance de laco infinito sem precisar detectar ciclo.
-*/
-const MAX_RODADAS_LEITURA = 1;
+
+   ⚠️ Virou ajustavel em 2026-11-10 (`CIPHER_RODADAS_LEITURA`), e e o parametro
+   que mais muda o que o Cipher consegue fazer. Com 1 rodada o modelo le um
+   arquivo e tem de responder; com 3 ele le, percebe que precisa de outro, le e
+   so entao conclui — que e a diferenca entre responder sobre UM arquivo e
+   responder sobre o relacionamento entre varios.
+
+   O teto continua existindo por motivo proprio, nao por limitacao de modelo:
+   com teto fixo nao e preciso detectar ciclo para garantir que o laco termina.
+   O `min: 1` do getEnvNumber impede que 0 desligue a leitura por engano.
+
+   Custo de subir: cada rodada e uma inferencia inteira. A 12 tok/s, tres
+   rodadas podem virar um minuto de espera numa pergunta so. */
+const MAX_RODADAS_LEITURA = getEnvNumber("CIPHER_RODADAS_LEITURA", 1, { min: 1, max: 5 });
 
 async function executarLeituras(toolCalls) {
   const resultados = [];
