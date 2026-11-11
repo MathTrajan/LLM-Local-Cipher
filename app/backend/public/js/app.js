@@ -357,7 +357,8 @@ function renderMemoria() {
  * Falha aqui e silenciosa de proposito: memoria e um extra.
  */
 function extrairMemoriaEmSegundoPlano(mensagem) {
-  fetch(`${API_BASE}/api/memoria/extrair`, {
+  // Devolve a promessa para o aprendizado poder ser encadeado depois dela.
+  return fetch(`${API_BASE}/api/memoria/extrair`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message: mensagem }),
@@ -369,6 +370,44 @@ function extrairMemoriaEmSegundoPlano(mensagem) {
         const extra = novos.length > 1 ? ` (e mais ${novos.length - 1})` : "";
         showToast(`Memória atualizada: ${novos[0]}${extra}`, "success");
       }
+    })
+    .catch(() => {});
+}
+
+/**
+ * Destila o aprendizado da troca (licao, acerto ou fronteira) depois da
+ * resposta. Devolve a promessa para poder ser ENCADEADO com a extracao de
+ * memoria, nunca disparado junto.
+ *
+ * ⚠️ Encadear nao e preciosismo: o llama-server atende uma requisicao por vez.
+ * Duas inferencias de fundo em paralelo poem a proxima mensagem do usuario
+ * atras das duas na fila, e o sintoma e o chat "demorando sem motivo" logo
+ * depois de responder rapido.
+ *
+ * Roda tambem no modo documentos, diferente da extracao de memoria: fato sobre
+ * o usuario tirado de uma nota e ruido, mas erro de comportamento do Cipher e
+ * licao valida independente de onde a pergunta veio.
+ */
+function aprenderEmSegundoPlano(pergunta, resposta) {
+  return fetch(`${API_BASE}/api/aprender`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pergunta, resposta }),
+  })
+    .then(r => (r.ok ? r.json() : null))
+    .then(dados => {
+      const gravados = dados?.gravados || [];
+      if (!gravados.length) return;
+
+      // Reincidencia tem aviso proprio: e a falha que o recurso existe para
+      // tornar visivel. Linha nova e silenciosa, para nao virar poluicao.
+      const rein = gravados.find(g => g.acao === "reincidencia");
+      if (rein) {
+        showToast(`Erro repetido pela ${rein.vezes}a vez, lição reforçada`, "error");
+        return;
+      }
+      const licao = gravados.find(g => g.nivel === "licao");
+      if (licao) showToast("Lição registrada para as próximas conversas", "success");
     })
     .catch(() => {});
 }
@@ -1237,7 +1276,18 @@ async function sendMessage(textoForcado = null) {
     // So depois da resposta: o llama-server atende uma requisicao por vez.
     // No modo documentos nao extrai: a pergunta costuma citar conteudo das
     // notas, e virar "fato" solto na memoria seria ruido.
-    if (!state.modoDocs) extrairMemoriaEmSegundoPlano(msg);
+    //
+    // O aprendizado vem DEPOIS da extracao, encadeado e nao em paralelo, pelo
+    // mesmo motivo de uma requisicao por vez. Sem o encadeamento as duas
+    // inferencias de fundo competem e a proxima mensagem do usuario entra na
+    // fila atras das duas.
+    if (!state.modoDocs) {
+      extrairMemoriaEmSegundoPlano(msg).finally(() =>
+        aprenderEmSegundoPlano(msg, textoResposta)
+      );
+    } else {
+      aprenderEmSegundoPlano(msg, textoResposta);
+    }
   } catch (err) {
     // Bolha vazia orfa (erro antes do primeiro token) sai da tela.
     if (bolha && !textoResposta) bolha.remover();
