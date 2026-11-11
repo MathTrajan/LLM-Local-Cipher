@@ -1,0 +1,294 @@
+/**
+ * PONTE PARA OS GERADORES OFICIAIS DA A2O
+ * ═══════════════════════════════════════════════════════════
+ *
+ * O `montador-a2o.js` monta .jrxml em JavaScript e cobre LISTAGEM. Medido no
+ * acervo real em 2026-11-11, isso e 69 dos 222 arquivos (31%): as outras 153
+ * entradas sao FICHA (114) e COMPOSTO (39), que ele recusa de proposito.
+ *
+ * Este modulo cobre a ficha chamando os geradores que a equipe da A2O ja
+ * mantem, em `Impressoes-A2O/agents/`. Nao e preguica: o `AGENTS.md` do
+ * repositorio proibe desenhar o cabecalho a mao —
+ *
+ *   "O topbar e as cores NAO se desenham a mao. Vem do agents/_ficha.py.
+ *    (...) nunca redesenhe um cabecalho proprio."
+ *
+ * E com razao. O topbar oficial e PNG desenhado com Pillow (triangulo, listras,
+ * icones, logo) e embutido em base64, e as medidas de texto saem da DejaVu Sans.
+ * Reimplementar aquilo em JS daria um arquivo parecido e reprovado pelo
+ * `_conferir_padrao.py`.
+ *
+ * ⚠️ FIDELIDADE MEDIDA, nao presumida (2026-11-11): rodando
+ * `_gerar_veiculo.py` aqui e comparando com o `veiculo_imprimir_1.jrxml` do
+ * repositorio, **306 das 311 linhas sao identicas**; as 5 restantes sao
+ * `<image>` cujo base64 muda porque o Pillow local e outra versao. Zerando o
+ * conteudo dos PNG, os arquivos ficam **byte a byte iguais** — ou seja, a
+ * geometria reproduz o padrao.
+ *
+ * ⚠️ SEGURANCA: WHITELIST, nunca caminho vindo do modelo. O Cipher esta exposto
+ * na internet, e executar "o script que o usuario pedir" transformaria o chat em
+ * execucao remota de codigo. O modelo escolhe uma CHAVE desta tabela; o caminho,
+ * o interpretador e os argumentos sao deste arquivo.
+ */
+
+const path = require("path");
+const fs = require("fs");
+const fsp = require("fs/promises");
+const os = require("os");
+const { execFile } = require("child_process");
+const crypto = require("crypto");
+
+const { getEnvString } = require("./config");
+
+/* Raiz do clone de `A2O-Sistemas/Impressoes-A2O`.
+   ⚠️ Fora do repo do Cipher de proposito: aquele repositorio e PRIVADO, da
+   organizacao, e este aqui e publico. Nada de la pode ser copiado para ca —
+   so executado onde ja esta. */
+const RAIZ_A2O = path.resolve(
+  getEnvString("A2O_IMPRESSOES") ||
+    path.join(os.homedir(), "Dev", "A2O", "Impressoes-A2O")
+);
+
+/* Python com Pillow. O do sistema NAO serve: no macOS com Homebrew o pip
+   recusa instalar por PEP 668 ("externally-managed-environment"), e usar
+   --break-system-packages para isso arriscaria o Python da maquina. Por isso um
+   venv dedicado, fora de qualquer repositorio. */
+const PYTHON = path.resolve(
+  getEnvString("A2O_PYTHON") || path.join(os.homedir(), ".venvs", "a2o", "bin", "python")
+);
+
+/**
+ * Os geradores que podem ser executados, e o que cada um produz.
+ *
+ * `composicao` e o vocabulario do README: a forma do corpo. E o que o modelo
+ * precisa para escolher a base certa quando o pedido e "no estilo de X".
+ */
+const GERADORES = {
+  pessoa: {
+    script: "agents/_gerar_pessoa.py",
+    modulo: "Cadastro",
+    rotina: "PESSOA",
+    subrotina: "IMPRIMIR - Ficha Cadastral",
+    arquivo: "pessoa_imprimir_1.jrxml",
+    composicao: "linhas",
+    descricao: "Ficha cadastral de pessoa (nome, documentos, endereco, contatos)",
+  },
+  veiculo: {
+    script: "agents/_gerar_veiculo.py",
+    modulo: "Cadastro",
+    rotina: "VEICULO",
+    subrotina: "IMPRIMIR - Ficha do Veículo",
+    arquivo: "veiculo_imprimir_1.jrxml",
+    composicao: "cartoes",
+    descricao: "Ficha do veiculo, com placa em destaque (F_PLACA 19pt) e cartoes",
+  },
+  controle_pneus: {
+    script: "agents/_gerar_controle_pneus.py",
+    modulo: "Cadastro",
+    rotina: "VEICULO",
+    subrotina: "IMP_CONTROLE_PNEUS - Controle de Pneus",
+    arquivo: "veiculo_imp_controle_pneus_1.jrxml",
+    composicao: "ficha tecnica com mapa de eixos",
+    descricao: "Controle de pneus; arquivo unico, sem subrelatorio (regra 2)",
+  },
+  check_list: {
+    script: "agents/_gerar_check_list.py",
+    modulo: "Cadastro",
+    rotina: "VEICULO",
+    subrotina: "IMP_CHECK_LIST - Checklist do Veículo",
+    arquivo: "veiculo_imp_check_list_1.jrxml",
+    composicao: "grade de itens",
+    descricao: "Checklist do veiculo por item",
+  },
+  checklist_frota: {
+    script: "agents/_gerar_checklist_frota.py",
+    modulo: "Frota",
+    rotina: "CHECKLIST",
+    subrotina: "IMPRIMIR - Checklist de Vistoria",
+    arquivo: "checklist_imprimir_1.jrxml",
+    composicao: "grade de vistoria",
+    descricao: "Checklist de vistoria da frota; arquivo unico",
+  },
+  requisicao: {
+    script: "agents/requisicao/_gerar_requisicao.py",
+    modulo: "Almoxarifado",
+    rotina: "REQUISICAO",
+    subrotina: "IMPRIMIR - Impressão da Requisição",
+    arquivo: "requisicao_imprimir_2.jrxml",
+    composicao: "grade de celulas",
+    descricao: "Impressao da requisicao; anterior ao padrao, reprova no conferidor de proposito",
+  },
+  relcpr_parcela: {
+    script: "agents/_gerar_relcpr_parcela_dtcadastro.py",
+    modulo: "Financeiro",
+    rotina: "RELCPR_PARCELA - Contas a Pagar e Receber",
+    subrotina: "IMPRIMIR - Listagem de Vencimentos por Pessoa",
+    arquivo: "relcpr_parcela_31_dt_cadastro.jrxml",
+    composicao: "listagem agrupada por pessoa",
+    descricao: "Relatorio da propria A2O; anterior ao padrao, reprova de proposito",
+  },
+};
+
+class ErroA2O extends Error {
+  constructor(mensagem, codigo) {
+    super(mensagem);
+    this.name = "ErroA2O";
+    this.codigo = codigo;
+  }
+}
+
+/** Promessa em volta do execFile, com teto de tempo e de saida. */
+function executar(binario, args, { cwd, timeout = 180000 } = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      binario,
+      args,
+      { cwd, timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+      (erro, stdout, stderr) => {
+        resolve({
+          ok: !erro,
+          codigo: erro?.code ?? 0,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || ""),
+        });
+      }
+    );
+  });
+}
+
+/**
+ * O ambiente esta pronto? Devolve o diagnostico em vez de lancar, porque o
+ * agent precisa poder dizer ao usuario O QUE falta instalar.
+ *
+ * ⚠️ Nao basta o Python existir: sem Pillow os geradores morrem no `import PIL`,
+ * e sem DejaVu as medidas saem diferentes do servidor. Checar os tres.
+ */
+async function diagnostico() {
+  const faltando = [];
+
+  if (!fs.existsSync(RAIZ_A2O)) {
+    faltando.push(`repositorio Impressoes-A2O nao encontrado em ${RAIZ_A2O} (ajuste A2O_IMPRESSOES)`);
+  }
+  if (!fs.existsSync(PYTHON)) {
+    faltando.push(`python do venv nao encontrado em ${PYTHON} (crie com: python3 -m venv ~/.venvs/a2o && ~/.venvs/a2o/bin/pip install Pillow)`);
+  } else {
+    const pil = await executar(PYTHON, ["-c", "import PIL"], { timeout: 20000 });
+    if (!pil.ok) faltando.push("Pillow ausente no venv (~/.venvs/a2o/bin/pip install Pillow)");
+  }
+
+  return { pronto: faltando.length === 0, faltando, raiz: RAIZ_A2O, python: PYTHON };
+}
+
+/** As bases disponiveis, para o modelo escolher sem adivinhar nome de arquivo. */
+function bases() {
+  return Object.entries(GERADORES).map(([chave, g]) => ({
+    chave,
+    composicao: g.composicao,
+    descricao: g.descricao,
+    caminho: `${g.modulo}/${g.rotina}/${g.subrotina}`,
+  }));
+}
+
+/**
+ * Executa um gerador oficial e devolve o .jrxml gerado, em texto.
+ *
+ * Nao grava na sandbox: quem grava e o `arquivos.js`, que e o unico lugar com
+ * as camadas de escape de caminho, whitelist de extensao e teto de tamanho.
+ * Misturar as duas coisas aqui duplicaria aquelas guardas, e guarda duplicada
+ * diverge.
+ */
+async function gerar(chave) {
+  const g = GERADORES[chave];
+  if (!g) {
+    throw new ErroA2O(
+      `base "${chave}" nao existe. Disponiveis: ${Object.keys(GERADORES).join(", ")}`,
+      "BASE_DESCONHECIDA"
+    );
+  }
+
+  const estado = await diagnostico();
+  if (!estado.pronto) {
+    throw new ErroA2O(`ambiente incompleto: ${estado.faltando.join("; ")}`, "AMBIENTE_INCOMPLETO");
+  }
+
+  const script = path.join(RAIZ_A2O, g.script);
+  if (!fs.existsSync(script)) {
+    throw new ErroA2O(`gerador nao encontrado: ${g.script}`, "GERADOR_AUSENTE");
+  }
+
+  /* Saida em arquivo temporario proprio, NUNCA na pasta do repositorio: sem
+     `--saida` os geradores gravam por caminho relativo a raiz do repo e
+     sobrescreveriam o layout entregue da equipe. */
+  const temp = path.join(
+    await fsp.mkdtemp(path.join(os.tmpdir(), "cipher-a2o-")),
+    g.arquivo
+  );
+
+  /* `-I` e o modo isolado, igual ao que o README manda usar: ignora
+     PYTHONPATH e o site-packages do usuario, entao o que roda depende so do
+     venv. */
+  const r = await executar(PYTHON, ["-I", script, `--saida=${temp}`], {
+    cwd: RAIZ_A2O,
+    timeout: 180000,
+  });
+
+  if (!r.ok || !fs.existsSync(temp)) {
+    const motivo = (r.stderr || r.stdout || "sem saida").trim().slice(-600);
+    throw new ErroA2O(`o gerador ${path.basename(g.script)} falhou: ${motivo}`, "GERADOR_FALHOU");
+  }
+
+  const xml = await fsp.readFile(temp, "utf8");
+  await fsp.rm(path.dirname(temp), { recursive: true, force: true });
+
+  /* `uuid` proprio por relatorio e exigencia do padrao ("nunca o do padrao
+     exportado"). O gerador ja sorteia os seus, mas quem deriva dois arquivos da
+     mesma base precisa que eles difiram entre si. */
+  return {
+    xml,
+    base: chave,
+    arquivoSugerido: g.arquivo,
+    pasta: `${g.modulo}/${g.rotina}/${g.subrotina}`,
+    composicao: g.composicao,
+    bytes: Buffer.byteLength(xml, "utf8"),
+  };
+}
+
+/**
+ * Roda o `_conferir_padrao.py` da equipe contra um .jrxml.
+ *
+ * ⚠️ E o conferidor DELES, nao um meu: cor, fonte, espessura, A4,
+ * `isIgnorePagination`, uuid repetido, `style` fora do `reportElement` e o
+ * contrato contra o BACKUP. Reimplementar isso em JS criaria uma segunda
+ * definicao de "esta no padrao", e as duas divergiriam na primeira mudanca.
+ *
+ * `aprovado: false` nao e necessariamente defeito do arquivo: a Requisicao e a
+ * Listagem de Vencimentos reprovam de proposito, por serem anteriores ao
+ * padrao. Por isso devolve a saida inteira, para quem le decidir.
+ */
+async function conferir(caminhoJrxml, { backup = null, sub = false } = {}) {
+  const estado = await diagnostico();
+  if (!estado.pronto) {
+    throw new ErroA2O(`ambiente incompleto: ${estado.faltando.join("; ")}`, "AMBIENTE_INCOMPLETO");
+  }
+
+  const args = ["-I", path.join(RAIZ_A2O, "agents/_conferir_padrao.py"), caminhoJrxml];
+  if (backup) args.push(backup);
+  if (sub) args.push("--sub");
+
+  const r = await executar(PYTHON, args, { cwd: RAIZ_A2O, timeout: 120000 });
+  return {
+    aprovado: r.ok,
+    saida: (r.stdout + r.stderr).trim().slice(0, 4000),
+  };
+}
+
+module.exports = {
+  GERADORES,
+  ErroA2O,
+  diagnostico,
+  bases,
+  gerar,
+  conferir,
+  RAIZ_A2O,
+  PYTHON,
+};

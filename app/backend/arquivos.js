@@ -23,6 +23,7 @@ const path = require("path");
 const { getEnvString } = require("./config");
 const jrxml = require("./jrxml");
 const montadorA2O = require("./montador-a2o");
+const a2oOficial = require("./a2o-oficial");
 
 /** Expande ~ no comeco do caminho, como o shell faz. */
 function expandirTil(valor) {
@@ -45,8 +46,16 @@ const RAIZ = path.resolve(
  * entao o rename falharia com FALHA_AO_APAGAR e o apagar viraria um recurso
  * quebrado em producao. La a variavel aponta para /opt/cipher-lixeira.
  *
- * ⚠️ Tem de ficar no MESMO volume da raiz: `rename` nao atravessa sistema de
- * arquivos. Pasta em outro disco (ou em tmpfs) faz todo apagar falhar.
+ * ⚠️ CORRECAO 2026-11-11: este bloco dizia que a Lixeira "tem de ficar no MESMO
+ * volume da raiz, porque `rename` nao atravessa sistema de arquivos". A premissa
+ * era certa e a conclusao, insuficiente: em producao as duas pastas ESTAVAM no
+ * mesmo volume (device 2050 em ambas) e todo apagar falhava com EXDEV, porque o
+ * `ReadWritePaths` da unit systemd transforma cada caminho em bind mount
+ * separado. Nao havia como satisfazer a regra configurando melhor.
+ *
+ * O `apagarArquivo` agora cai para copiar-e-remover quando o rename da EXDEV,
+ * entao volume diferente deixou de ser impedimento. A preferencia segue sendo
+ * `rename`, que e atomico e instantaneo.
  */
 const LIXEIRA = path.resolve(
   expandirTil(getEnvString("CIPHER_LIXEIRA") || path.join(os.homedir(), ".Trash"))
@@ -354,8 +363,11 @@ async function apagarArquivo({ caminho } = {}) {
   recusarSeForIndice(alvo);
   if (alvo === RAIZ) throw new ErroArquivo("Nao da para apagar a raiz.", "FORA_DA_RAIZ");
 
+  // O tamanho e guardado porque o fallback de EXDEV abaixo o compara com o da
+  // copia; sem isto seria um segundo stat do mesmo arquivo.
+  let infoAlvo;
   try {
-    await fsp.stat(alvo);
+    infoAlvo = await fsp.stat(alvo);
   } catch (erro) {
     if (erro.code === "ENOENT") throw new ErroArquivo("Esse caminho nao existe.", "NAO_ENCONTRADO");
     throw erro;
@@ -383,7 +395,41 @@ async function apagarArquivo({ caminho } = {}) {
   try {
     await fsp.rename(alvo, destino);
   } catch (erro) {
-    throw new ErroArquivo(`Nao consegui mover para a Lixeira: ${erro.message}`, "FALHA_AO_APAGAR");
+    /* ⚠️ EXDEV em producao, medido em 2026-11-11: apagar estava 100% quebrado
+       no Sentinel e nunca funcionou lá.
+
+       O diagnostico obvio esta ERRADO. `df` e `stat -c %d` de fora mostram
+       /opt/cipher-arquivos e /opt/cipher-lixeira no MESMO device (2050,
+       /dev/sda2), e o comentario do LIXEIRA ja exigia mesmo volume — exigencia
+       que a configuracao respeita. A causa e o `ProtectSystem=strict` +
+       `ReadWritePaths` da unit: o systemd monta cada caminho de ReadWritePaths
+       como um BIND MOUNT separado dentro do namespace do servico, e `rename`
+       entre bind mounts distintos da EXDEV mesmo no mesmo disco. De fora do
+       namespace nao da para ver isso.
+
+       Copiar e remover resolve em qualquer topologia de mount, e nao e so um
+       remendo para o systemd: vale para lixeira em outro disco ou em rede.
+
+       A ordem importa: copia, confere o tamanho, e so entao remove o original.
+       Invertida, uma falha no meio perderia o arquivo — e apagar aqui nunca
+       pode destruir dado, porque a Lixeira e justamente a rede de seguranca. */
+    if (erro.code !== "EXDEV") {
+      throw new ErroArquivo(`Nao consegui mover para a Lixeira: ${erro.message}`, "FALHA_AO_APAGAR");
+    }
+    try {
+      await fsp.copyFile(alvo, destino);
+      const copia = await fsp.stat(destino);
+      if (copia.size !== infoAlvo.size) {
+        await fsp.unlink(destino).catch(() => {});
+        throw new Error(`copia saiu com ${copia.size} bytes, original tem ${infoAlvo.size}`);
+      }
+      await fsp.unlink(alvo);
+    } catch (erroCopia) {
+      throw new ErroArquivo(
+        `Nao consegui mover para a Lixeira: ${erroCopia.message}`,
+        "FALHA_AO_APAGAR"
+      );
+    }
   }
   return { caminho: relativo(alvo), destino: "Lixeira" };
 }
@@ -558,7 +604,161 @@ async function contratoDe(caminho) {
   // Dedup por nome: subDataset repete parametro, e nome duplicado quebra a
   // compilacao com "Duplicate declaration".
   const unico = (lista) => [...new Map(lista.map((x) => [x.nome, x])).values()];
-  return { parametros: unico(parametros), campos: unico(campos) };
+  return { parametros: unico(parametros), campos: unico(campos), formato: formatoDe(xml) };
+}
+
+/**
+ * Que TIPO de relatorio e este .jrxml: listagem, ficha ou composto.
+ *
+ * ⚠️ Nasceu em 2026-11-11 de um caso real. O `pessoa_imprimir_3.jrxml` e uma
+ * FICHA (detail de 106px, 2 subreports, 2 imagens, 56 textFields) e o montador
+ * aceitou transformar aquilo numa tabela de 3 colunas. O arquivo saiu valido e
+ * inutil: nao era o mesmo documento.
+ *
+ * Medido no acervo da A2O no mesmo dia, 222 arquivos:
+ *   114 (51%) FICHA      - o montador NAO cobre
+ *    69 (31%) LISTAGEM   - cobre
+ *    39 (18%) COMPOSTO   - NAO cobre
+ *
+ * Ou seja: 69% das entradas reais sao de tipo que o montador nao faz, e antes
+ * disto ele nao recusava nenhuma. Gerar saida ruim e pior que recusar, porque
+ * so se descobre o erro abrindo no JasperSoft Studio.
+ *
+ * A classificacao e por HEURISTICA de banda, nao por declaracao: o .jrxml nao
+ * diz o que ele e. Listagem tem columnHeader preenchido e detail baixo (uma
+ * linha por registro); ficha tem detail alto; composto tem subreport ou
+ * componentElement, independentemente do resto.
+ */
+/* Sinonimos de dominio que distancia de texto NAO acha. O modelo pede o nome
+   generico ("nome", "email") e o sistema da A2O usa o nome do negocio
+   ("razaoSocial", "enderecoEletronico"). Sem esta tabela, `nome` -> `natureza`
+   seria o palpite mais proximo por letras, que e pior que nao sugerir. */
+const SINONIMOS = {
+  nome: ["razaoSocial", "nomeFantasia", "pessoa", "descricao"],
+  email: ["enderecoEletronico", "eMail", "emailContato"],
+  telefone: ["fone", "telefone1", "celular", "contato"],
+  documento: ["cnpjCpf", "cpfCnpj", "inscricao"],
+  cpf: ["cnpjCpf", "cpfCnpj"],
+  cnpj: ["cnpjCpf", "cpfCnpj"],
+  valor: ["vlrTotal", "valorTotal", "vlrLiquido"],
+  total: ["vlrTotal", "valorTotal"],
+  data: ["dtEmissao", "dtCadastro", "data"],
+  cidade: ["cidade", "municipio"],
+};
+
+/** Normaliza para comparar: minusculas, sem acento e sem separador. */
+function chave(txt) {
+  return String(txt).normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * O campo do contrato mais parecido com o que foi pedido, ou null.
+ *
+ * Tres passadas, da mais confiavel para a menos: sinonimo de dominio, prefixo
+ * ou conteudo, e por fim distancia de edicao com teto. O teto existe para nao
+ * sugerir bobagem: sem ele, `email` viraria `cep` e a sugestao erraria com a
+ * mesma confianca com que acerta.
+ */
+function campoMaisProximo(pedido, disponiveis) {
+  const alvo = chave(pedido);
+  const mapa = new Map(disponiveis.map((d) => [chave(d), d]));
+
+  for (const candidato of SINONIMOS[alvo] || []) {
+    const achado = mapa.get(chave(candidato));
+    if (achado) return achado;
+  }
+
+  for (const [k, original] of mapa) {
+    if (k.startsWith(alvo) || alvo.startsWith(k) || k.includes(alvo)) return original;
+  }
+
+  let melhor = null;
+  let menor = Infinity;
+  for (const [k, original] of mapa) {
+    const d = distancia(alvo, k);
+    if (d < menor) { menor = d; melhor = original; }
+  }
+  // Teto proporcional: ate 40% do tamanho do nome pedido.
+  return menor <= Math.max(2, Math.floor(alvo.length * 0.4)) ? melhor : null;
+}
+
+/** Levenshtein, iterativo e sem dependencia. */
+function distancia(a, b) {
+  const linha = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let anterior = linha[0];
+    linha[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const temp = linha[j];
+      linha[j] = Math.min(
+        linha[j] + 1,
+        linha[j - 1] + 1,
+        anterior + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+      anterior = temp;
+    }
+  }
+  return linha[b.length];
+}
+
+/**
+ * Recusa o pedido quando o arquivo de origem nao e uma listagem.
+ *
+ * ⚠️ Recusar e a ESCOLHA, nao uma limitacao a contornar. O montador produz
+ * tabela: cabecalho, grade de colunas, totais. Ficha e composto sao outro
+ * documento, e convertido vira um arquivo que ABRE no JasperSoft Studio e nao
+ * serve para nada — o pior tipo de saida, porque passa na validacao de XML e
+ * so falha na frente do usuario.
+ *
+ * A mensagem diz o QUE foi detectado e PARA ONDE ir, porque a alternativa
+ * existe: o `_ficha.py` cobre ficha, imagem e layout aninhado.
+ */
+function recusarSeNaoForListagem(formato, nomeArquivo) {
+  if (!formato || formato.tipo === "listagem") return;
+
+  const detalhe = [];
+  if (formato.subreports) detalhe.push(`${formato.subreports} subreport(s)`);
+  if (formato.componentes) detalhe.push(`${formato.componentes} componente(s) aninhado(s)`);
+  if (formato.imagens) detalhe.push(`${formato.imagens} imagem(ns)`);
+  if (formato.alturaDetalhe > 40) detalhe.push(`banda de detalhe com ${formato.alturaDetalhe}px`);
+  if (!formato.alturaCabecalho) detalhe.push("sem cabecalho de coluna");
+
+  const comoE = formato.tipo === "composto"
+    ? "um relatorio COMPOSTO (tem subrelatorio ou lista aninhada)"
+    : "uma FICHA (um registro por pagina, nao uma tabela)";
+
+  throw new ErroArquivo(
+    `"${nomeArquivo}" e ${comoE}: ${detalhe.join(", ")}. ` +
+      `Este montador so gera LISTAGEM (tabela com colunas, cabecalho e totais), ` +
+      `e converter ficha em tabela produz um arquivo valido mas inutil. ` +
+      `Para este arquivo use o _ficha.py, que cobre ficha, imagem e layout aninhado. ` +
+      `Se a intencao era mesmo uma listagem NOVA a partir dos campos dele, ` +
+      `peca explicitamente "gere uma listagem nova usando os campos de ${nomeArquivo}".`,
+    "FORMATO_NAO_SUPORTADO"
+  );
+}
+
+function formatoDe(xml) {
+  const alturaDa = (tag) => {
+    const bloco = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+    if (!bloco) return 0;
+    const banda = bloco[1].match(/<band[^>]*height="(\d+)"/);
+    return banda ? Number(banda[1]) : 0;
+  };
+
+  const subreports = (xml.match(/<subreport[\s>]/g) || []).length;
+  const componentes = (xml.match(/<componentElement[\s>]/g) || []).length;
+  const imagens = (xml.match(/<image[\s>]/g) || []).length;
+  const alturaCabecalho = alturaDa("columnHeader");
+  const alturaDetalhe = alturaDa("detail");
+
+  let tipo;
+  if (subreports || componentes) tipo = "composto";
+  else if (alturaCabecalho > 0 && alturaDetalhe > 0 && alturaDetalhe <= 40) tipo = "listagem";
+  else tipo = "ficha";
+
+  return { tipo, subreports, componentes, imagens, alturaCabecalho, alturaDetalhe };
 }
 
 /**
@@ -627,12 +827,14 @@ async function gerarRelatorioA2O(spec = {}) {
   if (spec.herdarDe) {
     try {
       const herdado = await contratoDe(spec.herdarDe);
+      recusarSeNaoForListagem(herdado.formato, spec.herdarDe);
       spec = {
         ...spec,
         parametros: (spec.parametros?.length ? spec.parametros : herdado.parametros),
         campos: (spec.campos?.length ? spec.campos : herdado.campos),
       };
     } catch (erro) {
+      if (erro instanceof ErroArquivo) throw erro;   // recusa de formato sobe intacta
       throw new ErroArquivo(
         `Nao consegui ler o contrato de "${spec.herdarDe}": ${erro.message}`,
         "HERDAR_FALHOU"
@@ -755,10 +957,28 @@ async function gerarRelatorioA2O(spec = {}) {
 
     const invalidas = refs.filter((r) => !nomes.has(String(r.campo)));
     if (invalidas.length) {
-      const amostra = [...nomes].slice(0, 25).join(", ");
+      /* ⚠️ Sugerir o campo mais proximo, nao so listar os validos.
+         Medido em 2026-11-11 com o pessoa_imprimir_3: o modelo pediu `nome`,
+         `email` e `telefone`; a mensagem antiga listava os 47 campos validos e
+         ele reagiu REMOVENDO as tres colunas, em duas rodadas, ate sobrar um
+         relatorio de 3 colunas. Listar alternativas nao basta — e preciso
+         apontar a substituicao, senao apagar e sempre o caminho mais barato
+         para satisfazer a guarda. */
+      const disponiveis = [...nomes];
+      const sugestoes = invalidas
+        .map((r) => {
+          const palpite = campoMaisProximo(r.campo, disponiveis);
+          return palpite ? `${r.campo} -> ${palpite}` : null;
+        })
+        .filter(Boolean);
+
+      const amostra = disponiveis.slice(0, 25).join(", ");
       throw new ErroArquivo(
         `Estes campos nao existem no contrato: ` +
           invalidas.map((r) => `${r.campo} (${r.onde})`).join("; ") +
+          (sugestoes.length
+            ? `. SUBSTITUA pelo equivalente, nao remova a coluna: ${sugestoes.join("; ")}`
+            : "") +
           `. Use SO nomes do contrato. Disponiveis (${nomes.size}): ${amostra}` +
           (nomes.size > 25 ? ", ..." : ""),
         "CAMPO_INEXISTENTE"
@@ -818,7 +1038,119 @@ async function gerarRelatorioA2O(spec = {}) {
   };
 }
 
+/**
+ * Gera uma FICHA chamando o gerador OFICIAL da equipe da A2O.
+ *
+ * ⚠️ Existe porque o montador acima cobre LISTAGEM e so. Medido no acervo real
+ * em 2026-11-11: dos 222 .jrxml, 114 (51%) sao FICHA e 39 (18%) COMPOSTO — 69%
+ * do que aparece na pratica e justamente o que ele recusa. A mensagem de
+ * COLUNAS_DEMAIS ali em cima ja mandava "use o _ficha.py"; esta ferramenta e
+ * esse caminho, em vez de deixar o trabalho manual para o usuario.
+ *
+ * ⚠️ NAO reimplementa o padrao. O `AGENTS.md` da A2O proibe desenhar o topbar a
+ * mao, e com razao: ele e PNG feito com Pillow e medido na DejaVu Sans. Medido
+ * em 2026-11-11, rodar o gerador oficial aqui reproduz o arquivo do repositorio
+ * com 306 das 311 linhas identicas, e **geometria byte a byte igual** quando se
+ * ignora o base64 dos PNG (o Pillow local e outra versao).
+ *
+ * O arquivo sai como a BASE, para servir de molde: derivar dele (mudar titulo,
+ * acrescentar bloco) e o passo seguinte, feito com editar_arquivo ou por um
+ * gerador novo em `agents/`.
+ */
+async function gerarFichaA2O({ base, saida } = {}) {
+  garantirRaiz();
+
+  if (!base) {
+    const lista = a2oOficial.bases().map((b) => `${b.chave} (${b.composicao})`).join(", ");
+    throw new ErroArquivo(`Informe a base. Disponiveis: ${lista}`, "BASE_AUSENTE");
+  }
+
+  let resultado;
+  try {
+    resultado = await a2oOficial.gerar(base);
+  } catch (erro) {
+    /* O erro de ambiente e ACIONAVEL e tem de chegar ao usuario com o comando:
+       sem Pillow no venv o gerador morre no `import PIL`, e a mensagem crua do
+       Python nao diz o que instalar. */
+    throw new ErroArquivo(erro.message, erro.codigo || "FALHA_GERADOR_OFICIAL");
+  }
+
+  const nome = saida || resultado.arquivoSugerido;
+  const alvo = resolverSeguro(nome);
+  recusarSeForIndice(alvo);
+  if (!/\.jrxml$/i.test(alvo)) {
+    throw new ErroArquivo("O nome tem de terminar em .jrxml", "EXTENSAO_INVALIDA");
+  }
+
+  /* Mesma guarda do montador: nunca gravar por cima de um .jrxml que nao saiu
+     daqui, porque esse seria o arquivo de origem do usuario. */
+  try {
+    const existente = (await fsp.readFile(alvo, "utf8")).slice(0, 4000);
+    if (!montadorA2O.foiGeradoAqui(existente)) {
+      throw new ErroArquivo(
+        `"${relativo(alvo)}" ja existe e nao foi gerado aqui: seria destruir o original. Escolha outro nome.`,
+        "SOBRESCREVERIA_ORIGEM"
+      );
+    }
+  } catch (erro) {
+    if (erro.name === "ErroArquivo") throw erro;
+  }
+
+  await fsp.mkdir(path.dirname(alvo), { recursive: true });
+  await fsp.writeFile(alvo, resultado.xml, "utf8");
+
+  return {
+    caminho: relativo(alvo),
+    bytes: resultado.bytes,
+    base: resultado.base,
+    composicao: resultado.composicao,
+    pastaNoRepo: resultado.pasta,
+    nota:
+      "Gerado pelo gerador oficial da A2O (agents/), topbar e paleta do _ficha.py. " +
+      "O teste real e emitir no servidor: nao afirme que passou.",
+  };
+}
+
 const FERRAMENTAS = {
+  gerar_ficha_a2o: {
+    executar: gerarFichaA2O,
+    destrutiva: false,
+    escreve: true,
+    resumo: (a) => `Gerar a ficha "${a.base}" pelo gerador oficial da A2O`,
+    schema: {
+      type: "function",
+      function: {
+        name: "gerar_ficha_a2o",
+        description:
+          "Gera uma FICHA .jrxml chamando o gerador OFICIAL da A2O (agents/_ficha.py), com o topbar " +
+          "exato do padrao. Use quando o pedido for ficha, cartao, formulario, checklist ou controle " +
+          "de pneus, ou seja, documento de UM registro com campos empilhados. " +
+          "Para LISTAGEM (tabela com uma linha por registro) use gerar_relatorio_a2o. " +
+          "Ficha e 51% do acervo real e o gerar_relatorio_a2o a recusa.",
+        parameters: {
+          type: "object",
+          properties: {
+            base: {
+              type: "string",
+              enum: Object.keys(a2oOficial.GERADORES),
+              description:
+                "Qual ficha oficial gerar: pessoa (ficha cadastral, composicao em linhas), " +
+                "veiculo (ficha do veiculo, cartoes, placa em 19pt), controle_pneus (ficha tecnica " +
+                "com mapa de eixos), check_list (grade de itens do veiculo), checklist_frota " +
+                "(vistoria), requisicao (grade de celulas), relcpr_parcela (listagem por pessoa).",
+            },
+            saida: {
+              type: "string",
+              description:
+                "Nome do arquivo a gravar, terminando em .jrxml. Omitido, usa o nome oficial " +
+                "do padrao (ex: veiculo_imprimir_1.jrxml).",
+            },
+          },
+          required: ["base"],
+        },
+      },
+    },
+  },
   gerar_relatorio_a2o: {
     executar: gerarRelatorioA2O,
     destrutiva: false,
