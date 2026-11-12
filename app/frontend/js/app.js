@@ -1728,12 +1728,17 @@ function criarMiniGlobo() {
    as beiradas, mas ela fica ATRAS deste canvas (ordem do index.html), entao sem
    a mascara as estrelas apareceriam por cima do vinhetado e o retangulo ficaria
    visivel. A mascara apaga pelas bordas E pelo centro: o centro e onde mora o
-   nucleo, e estrela passando por tras do buraco negro competiria com ele.
+   nucleo, e estrela passando por tras dele competiria com o brilho.
 
-   Coerencia com o `initNucleoOrbital`: tudo deriva para DENTRO, em espiral, como
-   se a tela inteira estivesse caindo no mesmo poco gravitacional. A camada
-   distante anda mais devagar e mais apagada; a proxima, mais rapida e mais
-   brilhante. E paralaxe de verdade, nao ruido aleatorio.
+   ⚠️ A deriva em espiral para DENTRO nasceu como coerencia com o
+   `initNucleoOrbital` (buraco negro): tudo caindo no mesmo poco gravitacional.
+   Esse nucleo saiu em 2026-11-11 e foi substituido pelo `initNucleoCipher`, que
+   nao tem poco nenhum. O movimento foi MANTIDO porque continua funcionando
+   como paralaxe e nao briga com a esfera, mas a justificativa original morreu:
+   quem for ajustar isto nao procure gravidade no codigo do nucleo.
+
+   A camada distante anda mais devagar e mais apagada; a proxima, mais rapida e
+   mais brilhante. E paralaxe de verdade, nao ruido aleatorio.
 
    Para ajustar a olho, mexa so no CAMPO_ESTELAR logo abaixo: sao os cinco
    numeros que mudam a intensidade e o ritmo sem mexer na mecanica. */
@@ -2127,95 +2132,96 @@ function initCampoEstelar() {
    ADVANCED 3D HOLOGRAPHIC SPHERE
    ═══════════════════════════════════════════════ */
 /* ═══════════════════════════════════════════════════════════
-   NUCLEO ORBITAL — planeta/buraco negro com aneis de poeira
+   NUCLEO CIPHER — esfera de dados em wireframe
    ═══════════════════════════════════════════════════════════
-   Substituiu a `initAdvancedSphere` (malha neural ciano) em 2026-10-31.
 
-   O que desenha, de tras para frente — e a ORDEM e o que cria a profundidade,
-   nao e estetica:
+   Terceira troca deste canvas. Historico, porque cada uma morreu por um motivo
+   diferente e o proximo precisa saber:
 
-     1. halo externo (luz espalhada)
-     2. metade de TRAS dos aneis            (z < 0)
-     3. corpo central + anel de foton
-     4. metade da FRENTE dos aneis          (z >= 0)
-     5. sombra do corpo projetada no anel
-     6. jatos polares e pulsos de voz
+     `initAdvancedSphere`  malha neural ciano        ate 2026-10-31
+     `initNucleoOrbital`   buraco negro (Gargantua)  ate 2026-11-11
+     `initNucleoJarvis`    holograma ambar           2026-11-11, reprovado
+     este                  wireframe orbital         2026-11-11
 
-   ⚠️ Desenhar o anel inteiro de uma vez e depois o corpo em cima faz o anel
-   parecer um adesivo colado atras do planeta: a parte que deveria passar NA
-   FRENTE desaparece. A divisao em dois passes pelo sinal de z e o unico motivo
-   de a cena ler como 3D num canvas 2D.
+   ⚠️ O CLAUDE.md descreveu a malha neural por ONZE dias depois de ela sair.
+   Quem mexer aqui atualiza o guia na mesma passada.
 
-   Reatividade (mesmo contrato da esfera antiga, para o resto do app nao mudar):
-     state.isLoading  → o disco acelera e esquenta
-     voz.falando      → pulsos radiais saem do corpo no ritmo da fala
-     voz.consumirPulso(dt) → intensidade instantanea de cada palavra dita
+   ─── A licao que custou tres versoes ───
 
-   Movimento continuo, sem estado que acumule: tudo e funcao de `t`, entao a
-   animacao nunca "deriva" e pausar a aba nao desincroniza nada. */
-function initNucleoOrbital() {
+   As tentativas anteriores empilhavam brilho em `globalCompositeOperation =
+   "lighter"`: malha, raios, filamentos, bloom e nucleo somando no mesmo pixel.
+   Medido no navegador com getImageData: o centro ficava em rgb(255,255,255)
+   puro e 2,8% da tela estourada em branco. Luz somada nao desenha forma, ela
+   apaga forma.
+
+   ⚠️ A REGRA deste arquivo: `source-over` com alfa controlado e o padrao, e
+   `lighter` so em elemento PONTUAL (nucleo e pontos de luz). O estilo alvo e
+   wireframe legivel sobre preto, onde se enxerga cada linha, e nao massa
+   luminosa.
+
+   ⚠️ E NAO use rastro por `destination-out`. Foi tentado para imitar longa
+   exposicao e criou o bug que deveria esconder: alfa e inteiro de 8 bits, o
+   decaimento trava em 1-2/255 e NUNCA zera. Medicao: 100% dos pixels do canvas
+   com alfa > 0, canto em rgba(255,0,0,2), ou seja, o retangulo inteiro acende
+   de leve sobre o fundo preto. Era o "fundo quadrado" reportado. `clearRect`.
+
+   ⚠️ Efeito de tela cheia (varredura, vinheta) precisa de `source-atop` ou de
+   mascara radial. `fillRect` em `lighter` pinta o retangulo todo e denuncia a
+   moldura do canvas pelo mesmo motivo.
+
+   ─── Densidade e o tamanho REAL ───
+
+   ⚠️ O sistema logico e 600x600, mas o canvas exibido mede ~293px (medido).
+   Densidade calibrada no espaco logico vira papel picado na tela: 560 nos com
+   3 tracos cada, que pareciam razoaveis em 600, viraram um emaranhado ilegivel
+   em 293. Os numeros abaixo estao calibrados para o tamanho EXIBIDO.
+
+   ─── Ordem de desenho ───
+
+   De tras para frente; a ORDEM e o que cria profundidade:
+
+     1. orbitas e detalhes com z < 0   (metade de tras)
+     2. nucleo
+     3. orbitas e detalhes com z >= 0  (metade da frente)
+     4. pulsos de voz
+
+   ⚠️ Desenhar tudo num passe e depois o nucleo por cima faz o nucleo virar
+   adesivo: o que deveria passar NA FRENTE dele some. A divisao por sinal de z
+   e o unico motivo de a cena ler como 3D num canvas 2D.
+
+   Reatividade (MESMO contrato das versoes anteriores):
+     state.isLoading        → acelera e esquenta
+     voz.falando            → pulsos radiais no ritmo da fala
+     voz.consumirPulso(dt)  → intensidade instantanea de cada palavra
+
+   Tudo e funcao de `t`: a animacao nunca deriva e pausar a aba nao
+   desincroniza nada. */
+function initNucleoCipher() {
   const canvas = document.getElementById("neural-sphere");
   if (!canvas) return;
-
-  // Ainda sem layout: o offsetWidth e 0 e toda a matematica de escala sairia
-  // zerada. Tenta no quadro seguinte.
-  if (!canvas.offsetWidth) { requestAnimationFrame(initNucleoOrbital); return; }
+  if (!canvas.offsetWidth) { requestAnimationFrame(initNucleoCipher); return; }
 
   const ctx = canvas.getContext("2d");
 
-  // Sistema de coordenadas LOGICO e fixo: tudo desenha num quadrado SIZE x SIZE
-  // e a escala real mora so no setTransform de ajustarEscala(). Herdado da
-  // esfera antiga e mantido pelo mesmo motivo: recalcular raios e orbitas a cada
-  // resize exigiria reinicializar, o que empilharia timers e rAF.
   const SIZE = 600;
   const CX = SIZE / 2, CY = SIZE / 2;
-  const R  = SIZE * 0.365;          // raio de referencia da cena
-  const RC = R * 0.46;              // sombra do buraco negro (o "centro")
-
-  /* Raio de influencia da lente gravitacional, em px.
-     Tudo que cairia DENTRO deste circulo e empurrado para fora da sombra em vez
-     de sumir atras dela — ver defletir(). E o que produz o arco por cima e por
-     baixo do buraco, que e a assinatura visual do Gargantua. */
-  const R_LENTE = RC * 1.95;
-
-  /* ⚠️ Limite HORIZONTAL do disco, em multiplos de R.
-     Do centro ate a borda do canvas ha SIZE/2 = 300px, e R vale 219px, entao
-     sobra 1.37R. A faixa externa precisa parar ANTES disso: na primeira versao
-     ela ia a 1.74R e as duas bandas de fora eram cortadas pela borda, o que
-     fazia o disco inteiro ler como um anel unico em vez de bandas separadas.
-     Verticalmente nao ha aperto: o disco e achatado por cos(TILT). */
-  const R_MAX = 1.28;
-
-  /* Velocidade angular de referencia do disco.
-     ⚠️ Baixa de proposito (era 0.62, ~4x mais rapida). Disco rapido le como
-     "carregando", nao como corpo celeste: massa de buraco negro supermassivo
-     gira devagar do ponto de vista de quem olha de longe. Com 0.16 a faixa
-     interna leva ~35 s por volta e a externa mais de 2 min, entao o movimento
-     e percebido sem nunca chamar atencao para si. */
-  const VEL_BASE = 0.16;
-
-  // Inclinacao do plano dos aneis. 0 = visto de cima (circulo), PI/2 = de lado
-  // (linha). 1.12 rad da a elipse achatada que parece Saturno de viés.
-  const TILT = 1.12;
-  const COS_T = Math.cos(TILT), SIN_T = Math.sin(TILT);
+  const R  = SIZE * 0.34;
 
   let pxAtual = 0;
+  let rafId = 0;
+  let avisouErro = false;
+
   function ajustarEscala() {
     const css = canvas.offsetWidth;
     if (!css) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const px  = Math.round(css * dpr);
     /* ⚠️ Compara com uma variavel, NAO com `canvas.width`: um canvas sem width
-       atribuido nasce 300x150. Quando a conta da exatamente 300 (acontece com
-       `--esfera` batendo 300px em viewport baixo, com dpr 1), a comparacao com
-       canvas.width dava igual na PRIMEIRA chamada, a funcao retornava antes do
-       setTransform e o canvas ficava com height 150: a cena de 600x600 era
-       renderizada 1:1 num buffer 300x150 esticado, mostrando so o quadrante
-       superior esquerdo, achatado. */
+       nasce 300x150, e quando a conta da 300 a comparacao passa na primeira
+       chamada, a funcao retorna antes do setTransform e a cena vai para um
+       buffer 300x150 esticado. Armadilha herdada, ja custou investigacao. */
     if (pxAtual === px) return;
     pxAtual = px;
-    // Atribuir width reseta o contexto inteiro, por isso o setTransform vem
-    // logo depois.
     canvas.width = canvas.height = px;
     const k = px / SIZE;
     ctx.setTransform(k, 0, 0, k, 0, 0);
@@ -2224,561 +2230,519 @@ function initNucleoOrbital() {
 
   const obs = new ResizeObserver(ajustarEscala);
   obs.observe(canvas);
-  // Trocar de monitor muda o devicePixelRatio sem mudar o tamanho em CSS.
   window.addEventListener("resize", ajustarEscala);
 
-  /* ─── Faixas do disco ───
-     Cada faixa e uma banda de poeira com densidade e cor propria. As lacunas
-     entre elas (o salto de `de` para o `a` da seguinte) sao as divisoes tipo
-     Cassini: sem elas o disco fica um borrao uniforme e perde a leitura de
-     "poeira", que e justamente o que se quer.
+  /* Hash do indice em vez de Math.random(): a geometria tem de ser IGUAL em
+     toda carga. Com random, cada refresh daria outra esfera e um defeito
+     visual nao seria reproduzivel. */
+  function aleat(i, sal) {
+    const x = Math.sin(i * 127.1 + sal * 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  }
 
-     `cor` vai de quase branco (quente, perto do corpo) a laranja profundo
-     (frio, longe): e o gradiente de temperatura de um disco de acrecao. */
-  const FAIXAS = [
-    { de: 0.60, a: 0.72, dens: 230, cor: [255, 236, 200], brilho: 1.00 },
-    { de: 0.76, a: 0.88, dens: 280, cor: [255, 186,  96], brilho: 0.88 },
-    { de: 0.92, a: 1.02, dens: 210, cor: [255, 140,  40], brilho: 0.74 },
-    { de: 1.06, a: 1.16, dens: 240, cor: [226, 100,  20], brilho: 0.58 },
-    { de: 1.20, a: 1.28, dens: 150, cor: [176,  72,  16], brilho: 0.42 },
-  ];
+  // Ambar, com um frio esparso para quebrar a monocromia.
+  const C_LINHA = (a) => `rgba(255, 150, 40, ${a})`;
+  const C_FORTE = (a) => `rgba(255, 190, 80, ${a})`;
+  const C_LUZ   = (a) => `rgba(255, 225, 150, ${a})`;
+  const C_FRIO  = (a) => `rgba(110, 200, 255, ${a})`;
 
-  /* Poeira. Cada grao guarda o raio e o angulo INICIAL; a posicao sai de `t`.
+  const FOCO = 3.2;
+  function proj(x, y, z) {
+    const k = FOCO / (FOCO - z);
+    return { X: CX + x * R * k, Y: CY + y * R * k, k, z };
+  }
 
-     ⚠️ A velocidade cai com o raio (`r^-1.5`, kepleriano). Nao e preciosismo:
-     com todos os graos na mesma velocidade angular o disco gira como um disco
-     rigido, que e exatamente a aparencia de adesivo girando que se quer evitar.
-     Com a lei de Kepler as faixas internas passam as externas e o disco
-     "escorre". */
-  const POEIRA = [];
-  for (const f of FAIXAS) {
-    for (let i = 0; i < f.dens; i++) {
-      // sqrt para a densidade ficar uniforme por AREA; sem ele a poeira
-      // acumula na borda interna de cada faixa.
-      const u = Math.sqrt(Math.random());
-      const r = R * (f.de + (f.a - f.de) * u);
-      POEIRA.push({
-        r,
-        ang: Math.random() * Math.PI * 2,
-        vel: VEL_BASE * Math.pow(R * 0.8 / r, 1.5),
-        cor: f.cor,
-        brilho: f.brilho * (0.45 + Math.random() * 0.55),
-        tam: Math.random() < 0.90 ? 1 : 2,
-        // Espessura do disco: deslocamento vertical pequeno e aleatorio, senao
-        // a poeira fica num plano matematico de espessura zero.
-        h: (Math.random() - 0.5) * R * 0.045,
-        cintila: Math.random() * Math.PI * 2,
-      });
+  /* Rotacao em dois eixos. Recebe os angulos prontos: o chamador decide, e
+     assim cada familia de elementos pode girar no seu proprio ritmo. */
+  function girar(p, ay, ax) {
+    const ca = Math.cos(ay), sa = Math.sin(ay);
+    const x1 = p.x * ca + p.z * sa;
+    const z1 = -p.x * sa + p.z * ca;
+    const cb = Math.cos(ax), sb = Math.sin(ax);
+    return { x: x1, y: p.y * cb - z1 * sb, z: p.y * sb + z1 * cb };
+  }
+
+  /* ─── Orbitas ───
+     O elemento DOMINANTE da referencia: elipses grandes entrelacadas, em eixos
+     diferentes, todas finas. Sao elas que dao a forma esferica sem precisar de
+     uma casca solida, e e por isso que o conjunto continua legivel.
+
+     ⚠️ 22 orbitas, nao 60. Na referencia da para seguir cada linha com o olho;
+     acima disso elas se cruzam tanto que viram textura e o efeito se perde. */
+  const N_ORBITAS = 30;
+  const orbitas = [];
+  for (let i = 0; i < N_ORBITAS; i++) {
+    /* ⚠️ Cada orbita e definida pelo seu EIXO (a normal do plano), distribuido
+       por Fibonacci na esfera, e o circulo e gerado no plano perpendicular a
+       ele.
+
+       A versao anterior gerava a elipse no plano XY e so a inclinava em torno
+       de X. Resultado: todos os planos orbitais quase paralelos, e o conjunto
+       lia como novelo achatado em vez da gaiola esferica da referencia. Era o
+       defeito mais visivel do desenho, e nao dava para corrigir mexendo em
+       alfa nem em quantidade. Eixo distribuido e o que preenche a esfera. */
+    const y = 1 - ((i + 0.5) / N_ORBITAS) * 2;
+    const rl = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = i * Math.PI * (3 - Math.sqrt(5));
+    const eixo = { x: Math.cos(th) * rl, y, z: Math.sin(th) * rl };
+
+    // Base ortonormal do plano da orbita.
+    const auxY = Math.abs(eixo.y) > 0.92 ? 0 : 1;
+    const auxX = Math.abs(eixo.y) > 0.92 ? 1 : 0;
+    let ux = eixo.y * 0 - eixo.z * auxY;
+    let uy = eixo.z * auxX - eixo.x * 0;
+    let uz = eixo.x * auxY - eixo.y * auxX;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+
+    orbitas.push({
+      u: { x: ux, y: uy, z: uz },
+      v: {
+        x: eixo.y * uz - eixo.z * uy,
+        y: eixo.z * ux - eixo.x * uz,
+        z: eixo.x * uy - eixo.y * ux,
+      },
+      raio: 0.78 + aleat(i, 1) * 0.36,
+      // Achatamento: orbita perfeitamente circular em todos os planos le como
+      // casca de bola; variar o segundo eixo da a diversidade da referencia.
+      achata: 0.6 + aleat(i, 2) * 0.4,
+      rot: aleat(i, 4) * Math.PI * 2,
+      vel: (aleat(i, 5) - 0.5) * 0.26,
+      /* ⚠️ HIERARQUIA. Tres orbitas "mestras", grossas e brilhantes, e o
+         resto recuado para estrutura de fundo.
+
+         Na referencia (painel meio-esquerda) dois ou tres aneis dominam e todo
+         o resto e teia fina atras deles. Sem essa diferenca o desenho fica
+         democratico demais: trinta linhas do mesmo peso viram textura, o olho
+         nao tem onde pousar e o conjunto le como novelo. Foi o defeito mais
+         visivel ao comparar lado a lado. */
+      mestra: i % 10 === 0,
+      larg: i % 10 === 0 ? 1.7 : (aleat(i, 6) > 0.75 ? 1.0 : 0.7),
+      alfa: i % 10 === 0 ? 0.95 : 0.3 + aleat(i, 7) * 0.3,
+      frio: aleat(i, 8) > 0.86,
+    });
+  }
+
+  /* ─── Espinhos radiais ───
+     Linhas finas saindo do miolo. Na referencia aparecem com forca na
+     silhueta, e e o que da a leitura de "irradiando" em vez de "bola". */
+  const N_ESPINHOS = 70;
+  const espinhos = [];
+  for (let i = 0; i < N_ESPINHOS; i++) {
+    const y = 1 - (i / (N_ESPINHOS - 1)) * 2;
+    const rl = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = i * Math.PI * (3 - Math.sqrt(5));
+    espinhos.push({
+      dir: { x: Math.cos(th) * rl, y, z: Math.sin(th) * rl },
+      /* ⚠️ Comeca PERTO DA CASCA, nao no miolo.
+         Com `de` baixo o espinho atravessa a esfera inteira e vira risco reto
+         cruzando o centro: o conjunto le como explosao solar, nao como a coroa
+         da referencia. La eles nascem na superficie e so se projetam para
+         fora. Erro cometido e corrigido em 2026-11-11. */
+      de: 0.82 + aleat(i, 20) * 0.16,
+      // Saem BEM alem da casca: na referencia o espinho e o que da a leitura
+      // de "irradiando". Parando na superficie ele vira so uma cerda.
+      ate: 1.1 + aleat(i, 21) * 0.5,
+      fase: aleat(i, 22) * Math.PI * 2,
+      ponta: aleat(i, 23) > 0.6,
+      frio: aleat(i, 24) > 0.88,
+    });
+  }
+
+  /* ─── Casca de pontos ───
+     Pontos finos distribuidos na superficie. Na referencia e o que da CORPO a
+     esfera: as orbitas sozinhas marcam o contorno, mas o volume entre elas
+     fica vazio e o conjunto le como gaiola, nao como objeto.
+
+     Fibonacci para nao aglomerar nos polos, que e o defeito de sortear
+     latitude e longitude de forma independente. */
+  const N_PONTOS = 260;
+  const pontos = [];
+  for (let i = 0; i < N_PONTOS; i++) {
+    const y = 1 - (i / (N_PONTOS - 1)) * 2;
+    const rl = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = i * Math.PI * (3 - Math.sqrt(5));
+    pontos.push({
+      p: { x: Math.cos(th) * rl, y, z: Math.sin(th) * rl },
+      fase: aleat(i, 40) * Math.PI * 2,
+      forte: aleat(i, 41) > 0.88,
+      frio: aleat(i, 42) > 0.93,
+    });
+  }
+
+  function desenharPontos(t, frente, ay, ax, calor) {
+    /* ⚠️ Um `fill` por ponto seria 260 trocas de estado por metade e por
+       quadro. Agrupa num path so por categoria: o canvas rasteriza o conjunto
+       de uma vez e o custo cai para duas chamadas. */
+    ctx.beginPath();
+    let algum = false;
+    for (const pt of pontos) {
+      if (pt.forte) continue;
+      const p = girar(pt.p, ay, ax);
+      if (frente ? p.z < 0 : p.z >= 0) continue;
+      const q = proj(p.x, p.y, p.z);
+      const cint = 0.5 + (Math.sin(t * 1.4 + pt.fase) + 1) / 2 * 0.5;
+      /* ⚠️ Acumulo na SILHUETA (|z| proximo de 0), e nao e enfeite: e o que
+         acontece de verdade numa esfera de pontos vista de perfil, porque a
+         borda concentra mais superficie por pixel. A referencia mostra isso
+         com clareza no painel de baixo a direita, e sem o reforco a esfera
+         perde o contorno e vira nuvem. */
+      const silhueta = 1 - Math.min(1, Math.abs(p.z));
+      const esc = 0.6 + silhueta * silhueta * 1.3;
+      ctx.moveTo(q.X + 0.7 * q.k * esc, q.Y);
+      ctx.arc(q.X, q.Y, 0.7 * q.k * cint * esc, 0, Math.PI * 2);
+      algum = true;
+    }
+    if (algum) {
+      ctx.fillStyle = C_LINHA(frente ? 0.55 : 0.14);
+      ctx.fill();
+    }
+
+    // Os fortes, separados: hierarquia de brilho sem custo extra de estado.
+    ctx.beginPath();
+    algum = false;
+    for (const pt of pontos) {
+      if (!pt.forte || pt.frio) continue;
+      const p = girar(pt.p, ay, ax);
+      if (frente ? p.z < 0 : p.z >= 0) continue;
+      const q = proj(p.x, p.y, p.z);
+      const cint = 0.5 + (Math.sin(t * 2.1 + pt.fase) + 1) / 2 * 0.5;
+      ctx.moveTo(q.X + 1.5 * q.k, q.Y);
+      ctx.arc(q.X, q.Y, 1.5 * q.k * cint, 0, Math.PI * 2);
+      algum = true;
+    }
+    if (algum) {
+      ctx.fillStyle = C_LUZ(frente ? 0.85 : 0.18);
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    algum = false;
+    for (const pt of pontos) {
+      if (!pt.frio) continue;
+      const p = girar(pt.p, ay, ax);
+      if (frente ? p.z < 0 : p.z >= 0) continue;
+      const q = proj(p.x, p.y, p.z);
+      ctx.moveTo(q.X + 1.3 * q.k, q.Y);
+      ctx.arc(q.X, q.Y, 1.3 * q.k, 0, Math.PI * 2);
+      algum = true;
+    }
+    if (algum) {
+      ctx.fillStyle = C_FRIO(frente ? 0.7 : 0.16);
+      ctx.fill();
     }
   }
 
-  /* Graos grandes: poucos, com halo proprio. Sao eles que dão a sensacao de
-     movimento a olho nu, porque o olho segue ponto brilhante e nao nuvem. */
-  const GRAOS = Array.from({ length: 34 }, () => {
-    const r = R * (0.60 + Math.random() * (R_MAX - 0.60));
-    return {
-      r,
-      ang: Math.random() * Math.PI * 2,
-      vel: VEL_BASE * Math.pow(R * 0.8 / r, 1.5),
-      tam: 1.4 + Math.random() * 1.6,
-      h: (Math.random() - 0.5) * R * 0.05,
-      fase: Math.random() * Math.PI * 2,
-    };
-  });
+  /* ─── Pacotes ───
+     Pontos correndo pelos espinhos. Rotacao sozinha e movimento de corpo
+     rigido e o olho le como escultura girando; fluxo interno e o que diz que
+     ha processamento acontecendo. */
+  const N_PACOTES = 34;
+  const pacotes = [];
+  for (let i = 0; i < N_PACOTES; i++) {
+    pacotes.push({
+      esp: espinhos[Math.floor(aleat(i, 30) * N_ESPINHOS)],
+      vel: 0.22 + aleat(i, 31) * 0.4,
+      fase: aleat(i, 32),
+      volta: aleat(i, 33) > 0.5,
+    });
+  }
 
-  /* Estrelas de fundo, fora do disco. Ficam paradas (nao giram com o disco) e
-     so cintilam: dao referencia de que a camera e que esta olhando. */
-  const ESTRELAS = Array.from({ length: 70 }, () => {
-    const ang = Math.random() * Math.PI * 2;
-    const rad = R * (R_MAX + 0.06 + Math.random() * 0.30);
-    return {
-      x: CX + rad * Math.cos(ang),
-      y: CY + rad * Math.sin(ang) * 0.85,
-      tam: Math.random() < 0.8 ? 0.7 : 1.3,
-      fase: Math.random() * Math.PI * 2,
-      spd: 0.18 + Math.random() * 0.5,
-    };
-  });
-
-  /* Pulsos radiais: um por palavra dita. Nascem no corpo e expandem pelo plano
-     do disco, entao sao elipses e nao circulos. */
+  /* ─── Pulsos de voz ───
+     Mesmo mecanismo das versoes anteriores: cada palavra empurra uma onda.
+     Lista curta, podada por idade, nunca cresce sem limite. */
   const PULSOS = [];
-  const MAX_PULSOS = 10;
+  const VIDA_PULSO = 1.5;
+  let ultimoPulso = 0;
 
-  /** Projeta um ponto do plano do disco (raio, angulo, altura) para a tela. */
-  function projetar(r, ang, h) {
-    const sx = Math.cos(ang) * r;
-    const sz = Math.sin(ang) * r;
-    return {
-      x: CX + sx,
-      y: CY + sz * COS_T - h * SIN_T,
-      z: sz * SIN_T + h * COS_T,   // > 0 = na frente do corpo
-    };
-  }
-
-  /* ─── Doppler beaming ───
-     O lado do disco que gira NA DIRECAO de quem olha chega muito mais
-     brilhante; o que se afasta, mais apagado. E o que faz o anel do Gargantua
-     (e as fotos reais de Sgr A*) ser visivelmente torto em brilho, com um lado
-     quase branco e o outro em brasa fraca.
-
-     A velocidade tangencial em `ang` aponta para `ang + PI/2`, e a componente
-     dela na direcao da camera sai proporcional a cos(ang): cos(ang)=1 e o lado
-     que se aproxima. O expoente 1.6 concentra o brilho num arco menor, em vez
-     de espalhar em meia volta inteira.
-
-     Sem isto o anel tem brilho uniforme e le como aro desenhado a mao. */
-  function brilhoDoppler(ang) {
-    return 0.30 + 0.70 * Math.pow(0.5 + 0.5 * Math.cos(ang), 1.6);
-  }
-
-  /* ─── Lente gravitacional ───
-     O buraco negro curva a luz que passa perto, entao a metade do disco que
-     esta ATRAS dele nao fica escondida: ela aparece contornando a sombra, por
-     cima e por baixo. E o unico motivo de o Gargantua do Interestelar parecer
-     ter um disco "em pe" alem do disco horizontal.
-
-     O mapeamento comprime o intervalo [0, R_LENTE] para [RC*1.02, R_LENTE]:
-     nada pode aparecer dentro da sombra (ela engole a luz), e o que estaria la
-     se acumula logo na borda — por isso o brilho fica mais denso colado no
-     corpo, que tambem e o comportamento real.
-
-     Devolve null quando o ponto nao deve ser desenhado. */
-  function defletir(p) {
-    const dx = p.x - CX, dy = p.y - CY;
-    const d = Math.hypot(dx, dy);
-    if (d >= R_LENTE) return p;          // longe demais: a luz segue reta
-
-    // Na frente do buraco nao ha o que defletir: a luz vem direto para a camera.
-    if (p.z >= 0) return d < RC ? null : p;
-
-    if (d < 0.0001) return null;         // exatamente atras do centro: engolido
-    const alvo = RC * 1.02 + (d / R_LENTE) * (R_LENTE - RC * 1.02);
-    const k = alvo / d;
-    return { x: CX + dx * k, y: CY + dy * k, z: p.z, lente: true };
-  }
-
-  let rafId = 0;
-  let ultimoT = 0;
-  let avisouErroNucleo = false;
-  let ultimoQuadroPesado = 0;
-
-  /* ─── Passe de poeira ───
-     `frente` escolhe a metade: false desenha o que passa ATRAS do corpo, true o
-     que passa na frente. Chamada duas vezes por quadro, com o corpo desenhado
-     entre as duas. */
-  function desenharPoeira(t, frente, calor) {
-    for (const d of POEIRA) {
-      const ang = d.ang + t * d.vel;
-      const bruto = projetar(d.r, ang, d.h);
-      if ((bruto.z >= 0) !== frente) continue;
-      const p = defletir(bruto);
-      if (!p) continue;
-
-      // Profundidade clareia o que vem para a frente. Cintilacao lenta para a
-      // poeira nao parecer estatica quando o disco esta devagar.
-      const prof = 0.55 + 0.45 * (p.z / (R * R_MAX));
-      const cint = 0.90 + 0.10 * Math.sin(t * 0.55 + d.cintila);
-      const a = Math.min(1, d.brilho * prof * cint * brilhoDoppler(ang) * (0.85 + calor * 0.5));
-      if (a < 0.02) continue;
-
-      const [cr, cg, cb] = d.cor;
-      ctx.fillStyle = `rgba(${cr},${cg},${cb},${a})`;
-      // fillRect e nao arc: sao ~950 graos por quadro, e arc custa caro o
-      // suficiente para derrubar o fps no celular.
-      ctx.fillRect(p.x - d.tam / 2, p.y - d.tam / 2, d.tam, d.tam);
-    }
-  }
-
-  /** Graos grandes, com rastro e halo. Mesmo esquema de dois passes. */
-  function desenharGraos(t, frente, calor) {
-    for (const g of GRAOS) {
-      const ang = g.ang + t * g.vel;
-      const bruto = projetar(g.r, ang, g.h);
-      if ((bruto.z >= 0) !== frente) continue;
-      const p = defletir(bruto);
-      if (!p) continue;
-
-      const prof = 0.5 + 0.5 * (p.z / (R * R_MAX));
-      const brilho = (0.5 + 0.5 * Math.sin(t * 0.7 + g.fase)) * prof;
-      const a = Math.min(1, (0.35 + brilho * 0.65) * brilhoDoppler(ang) * (0.8 + calor * 0.6));
-
-      // Rastro: a posicao de alguns instantes atras, no mesmo arco.
-      const pa = defletir(projetar(g.r, ang - 0.10, g.h));
-      if (pa && (pa.z >= 0) === frente) {
-        ctx.beginPath();
-        ctx.moveTo(pa.x, pa.y);
-        ctx.lineTo(p.x, p.y);
-        ctx.strokeStyle = `rgba(255,170,80,${a * 0.30})`;
-        ctx.lineWidth = g.tam * 0.55;
-        ctx.stroke();
-      }
-
-      const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, g.tam * 3.2);
-      halo.addColorStop(0, `rgba(255,236,200,${a})`);
-      halo.addColorStop(0.4, `rgba(255,150,50,${a * 0.5})`);
-      halo.addColorStop(1, "rgba(255,110,20,0)");
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, g.tam * 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = halo;
-      ctx.fill();
-    }
-  }
-
-  /* ─── Arcos de contorno das faixas ───
-     Elipses finas que marcam onde cada banda comeca e termina. Baratissimo
-     (5 strokes) e e o que faz a lacuna entre faixas ser percebida como divisao
-     e nao como falta de poeira. */
-  function desenharArcos(t, frente, calor) {
-    // `ellipse` com rotacao 0: o raio vertical e o horizontal vezes cos(TILT),
-    // que e a propria projecao usada em projetar().
-    for (const f of FAIXAS) {
-      for (const borda of [f.de, f.a]) {
-        const rx = R * borda;
-        const ry = rx * COS_T;
-        const [cr, cg, cb] = f.cor;
-        // Cada metade e partida em dois quartos para o beaming poder variar
-        // ao longo do arco: um stroke so teria brilho unico e o degrade de
-        // luminosidade do disco morreria justamente nos contornos.
-        const base = (frente ? 0.17 : 0.07) * (0.8 + calor * 0.4);
-        const inicio = frente ? 0 : Math.PI;
-        for (let q = 0; q < 2; q++) {
-          const de = inicio + q * (Math.PI / 2);
-          const ate = de + Math.PI / 2;
-          const a = base * brilhoDoppler((de + ate) / 2);
-          ctx.beginPath();
-          ctx.ellipse(CX, CY, rx, ry, 0, de, ate);
-          ctx.strokeStyle = `rgba(${cr},${cg},${cb},${a})`;
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
-        }
-      }
-    }
-  }
-
-  /* ─── Corpo central ───
-     Buraco negro: interior quase preto, borda incandescente (anel de foton) e
-     um gradiente que simula luz rasante do disco batendo no limbo. */
-  function desenharCorpo(t, calor) {
-    const resp = 0.5 + 0.5 * Math.sin(t * 0.32);
-    const intens = 0.62 + 0.38 * resp + calor * 0.45;
-
-    /* ⚠️ ORDEM: brilho PRIMEIRO, sombra DEPOIS, anel de foton por ultimo.
-       Nao e preferencia — e correcao de um bug real: `createRadialGradient`
-       pinta TUDO que cai dentro do raio interno com a cor do stop 0. O brilho
-       de acrecao comeca em RC*1.08, entao ele enchia o disco inteiro do buraco
-       de laranja e a "sombra" aparecia marrom clara. Desenhar o preto depois
-       recorta o excesso sem precisar de path em anel. */
-
-    // 1. Brilho de acrecao: a poeira defletida se acumula logo fora da sombra
-    //    (ver defletir()), entao a luz tambem. Cai rapido.
-    const borda = ctx.createRadialGradient(CX, CY, RC * 1.02, CX, CY, RC * 1.70);
-    borda.addColorStop(0,   `rgba(255,180,80,${0.34 * intens})`);
-    borda.addColorStop(0.35, `rgba(255,130,34,${0.15 * intens})`);
-    borda.addColorStop(1,   "rgba(255,90,16,0)");
-    ctx.beginPath();
-    ctx.arc(CX, CY, RC * 1.70, 0, Math.PI * 2);
-    ctx.fillStyle = borda;
-    ctx.fill();
-
-    /* 2. A sombra. PRETA DE VERDADE, `#000` literal.
-       Nada de gradiente avermelhado aqui dentro: um buraco negro nao devolve
-       luz nenhuma. Qualquer brilho no interior quebra a leitura — o olho passa
-       a ver uma esfera iluminada de lado, nao um poco. O preto e mais escuro
-       que o proprio fundo da pagina (#090502), e e isso que faz engolir. */
-    /* Degrade radial, nao preto chapado: preto absoluto no miolo subindo para um
-       ambar muito escuro so na ultima fatia do raio. E a luz do disco rasando o
-       limbo, e e o que da volume — chapado, o centro le como recorte de papel
-       colado na tela.
-
-       ⚠️ Os valores sao propositalmente quase pretos (o mais claro e #1A0C04,
-       ainda mais escuro que o #FF8A1F de qualquer borda). Clarear mais do que
-       isto transforma o poco numa esfera iluminada de lado e mata a leitura de
-       buraco negro, que foi o defeito de uma versao anterior desta cena. O
-       degrade so comeca a subir em 72% do raio. */
-    const miolo = ctx.createRadialGradient(CX, CY, 0, CX, CY, RC);
-    miolo.addColorStop(0,    "#000000");
-    miolo.addColorStop(0.72, "#000000");
-    miolo.addColorStop(0.88, "#0B0502");
-    miolo.addColorStop(0.97, "#1A0C04");
-    miolo.addColorStop(1,    "#2A1206");
-    ctx.beginPath();
-    ctx.arc(CX, CY, RC, 0, Math.PI * 2);
-    ctx.fillStyle = miolo;
-    ctx.fill();
-
-    /* 3. Anel de foton: a luz que orbitou o buraco e escapou tangenciando a
-       sombra. E FINO e colado na borda, nos poucos pixels a partir de RC.
-       Gradiente estreito e nao halo largo: halo largo vira farol e esconde o
-       disco, que foi o defeito da primeira versao desta cena. */
-    /* Em vez de um anel radial unico, um gradiente LINEAR atravessado por cima
-       do anel: ele varia com o angulo e acompanha o Doppler da borda. O
-       `clip` recorta a faixa fina entre RC e RC*1.075 (evenodd = dois arcos,
-       o de dentro vira furo). */
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(CX, CY, RC * 1.085, 0, Math.PI * 2);
-    ctx.arc(CX, CY, RC * 0.995, 0, Math.PI * 2);
-    ctx.clip("evenodd");
-    /* ⚠️ Vai da DIREITA para a esquerda: em projetar(), ang=0 cai em x = CX + r,
-       e brilhoDoppler() tem maximo em cos(ang)=1. Entao o lado que se aproxima
-       (o mais brilhante) e a direita. Com o gradiente no sentido natural
-       (esquerda->direita) o anel brilhava do lado oposto ao da poeira, e os
-       dois se contradiziam na mesma cena. */
-    const foton = ctx.createLinearGradient(CX + RC, CY, CX - RC, CY);
-    foton.addColorStop(0,    `rgba(255,252,242,${0.95 * intens})`);
-    foton.addColorStop(0.30, `rgba(255,214,150,${0.72 * intens})`);
-    foton.addColorStop(0.62, `rgba(255,160,56,${0.34 * intens})`);
-    foton.addColorStop(1,    `rgba(210,96,20,${0.18 * intens})`);
-    ctx.fillStyle = foton;
-    ctx.fillRect(CX - RC * 1.1, CY - RC * 1.1, RC * 2.2, RC * 2.2);
-    ctx.restore();
-
-    /* 4. Borda do limbo, em DEGRADE ao longo do anel.
-       ⚠️ Nao use um `stroke` unico aqui: uma cor so produz um aro de brilho
-       uniforme, que e exatamente o que faz a cena parecer um circulo desenhado
-       a mao em vez de luz. O brilho tem de seguir o mesmo Doppler do disco — o
-       lado que se aproxima quase branco, o que se afasta quase apagado.
-
-       Varrido em segmentos curtos com sobreposicao (o passo e 1/N, o arco e
-       1.6/N) para o degrade sair continuo: sem a sobreposicao aparecem costuras
-       entre os segmentos. */
-    const SEG = 96;
-    for (let i = 0; i < SEG; i++) {
-      const de = (i / SEG) * Math.PI * 2;
-      const ate = ((i + 1.6) / SEG) * Math.PI * 2;
-      const meio = (de + ate) / 2;
-      const d = brilhoDoppler(meio);
-      // Cor tambem anda com o brilho: branco-quente no lado que se aproxima,
-      // ambar escuro no que se afasta. So alfa daria um aro cinza.
-      const cr = 255;
-      const cg = Math.round(150 + 100 * d);
-      const cb = Math.round(70 + 140 * d);
-      const a = (0.18 + 0.72 * d) * (0.75 + 0.25 * resp);
-      ctx.beginPath();
-      ctx.arc(CX, CY, RC, de, ate);
-      ctx.strokeStyle = `rgba(${cr},${cg},${cb},${a})`;
-      ctx.lineWidth = 0.8 + 1.1 * d;
-      ctx.stroke();
-    }
-  }
-
-
-
-  /* ⚠️ NAO existe sombra projetada nesta cena, e nao e esquecimento.
-     Uma versao anterior desenhava uma elipse escura "do corpo sobre o anel".
-     Esta errado por dois motivos: o disco e AUTO-LUMINOSO (ele proprio e a
-     fonte de luz, nao ha luz externa para o corpo bloquear), e a sombra
-     aparecia como uma mancha marrom sobre a silhueta. Removida em 2026-10-31.
-     Se um dia alguem quiser escurecer parte do disco, o caminho certo e o
-     Doppler beaming em `brilhoDoppler()`, que e fisico. */
-
-
-
-  /* Jatos polares: dois cones de luz saindo dos polos, perpendiculares ao
-     disco. Ficam discretos em repouso e crescem quando o modelo esta gerando —
-     é o indicador visual de "trabalhando". */
-  function desenharJatos(t, gerando, calor) {
-    const forca = (gerando ? 0.75 : 0.22) + calor * 0.35;
-    const ondula = 0.85 + 0.15 * Math.sin(t * 0.8);
-    const alt = R * (0.55 + forca * 0.5) * ondula;
-
-    for (const dir of [-1, 1]) {
-      const g = ctx.createLinearGradient(CX, CY, CX, CY + dir * alt);
-      g.addColorStop(0, `rgba(255,210,150,${0.26 * forca})`);
-      g.addColorStop(0.35, `rgba(255,140,40,${0.13 * forca})`);
-      g.addColorStop(1, "rgba(255,110,20,0)");
-      ctx.beginPath();
-      ctx.moveTo(CX - RC * 0.26, CY);
-      ctx.lineTo(CX + RC * 0.26, CY);
-      ctx.lineTo(CX + RC * 0.62, CY + dir * alt);
-      ctx.lineTo(CX - RC * 0.62, CY + dir * alt);
-      ctx.closePath();
-      ctx.fillStyle = g;
-      ctx.fill();
-    }
-  }
-
-  /** Nasce um pulso por palavra dita, e um lento e constante em repouso. */
-  let proximoPulso = 0;
   function pulsar(t, gerando, falando, pulso) {
     const intervalo = falando ? 0.26 : gerando ? 0.9 : 4.5;
-    if (t >= proximoPulso) {
-      proximoPulso = t + intervalo;
-      if (PULSOS.length < MAX_PULSOS) {
-        PULSOS.push({ born: t, forca: falando ? 0.5 + pulso * 0.5 : gerando ? 0.4 : 0.22 });
+    if (t - ultimoPulso > intervalo) {
+      ultimoPulso = t;
+      if (PULSOS.length < 10) {
+        PULSOS.push({ born: t, forca: falando ? 0.5 + pulso * 0.5 : gerando ? 0.4 : 0.2 });
       }
     }
+    while (PULSOS.length && t - PULSOS[0].born > VIDA_PULSO) PULSOS.shift();
   }
 
   function desenharPulsos(t) {
-    const DUR = 5.0;
-    for (let i = PULSOS.length - 1; i >= 0; i--) {
-      const p = PULSOS[i];
-      const prog = (t - p.born) / DUR;
-      if (prog >= 1) { PULSOS.splice(i, 1); continue; }
-      // Comeca na borda do corpo e vai ate o fim do disco.
-      const rx = RC + (R * R_MAX - RC) * prog;
-      const a = (1 - prog) * 0.30 * p.forca;
-      if (a < 0.004) continue;
+    for (const p of PULSOS) {
+      const idade = (t - p.born) / VIDA_PULSO;
+      if (idade < 0 || idade > 1) continue;
       ctx.beginPath();
-      ctx.ellipse(CX, CY, rx, rx * COS_T, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(255,170,70,${a})`;
-      ctx.lineWidth = 1.6 * (1 - prog);
+      ctx.arc(CX, CY, R * (0.45 + idade * 1.2), 0, Math.PI * 2);
+      ctx.strokeStyle = C_FORTE((1 - idade) * 0.22 * p.forca);
+      ctx.lineWidth = 1.1 * (1 - idade) + 0.25;
       ctx.stroke();
     }
   }
 
-  function desenharEstrelas(t) {
-    for (const e of ESTRELAS) {
-      const a = 0.18 + 0.32 * (0.5 + 0.5 * Math.sin(t * e.spd + e.fase));
-      ctx.fillStyle = `rgba(255,225,190,${a})`;
-      ctx.fillRect(e.x, e.y, e.tam, e.tam);
+  function desenharOrbitas(t, frente, ax, calor) {
+    const passos = 128;
+    for (const o of orbitas) {
+      const ay = o.rot + t * o.vel * (1 + calor * 0.6);
+      let abriu = false;
+      ctx.beginPath();
+      for (let s = 0; s <= passos; s++) {
+        const th = (s / passos) * Math.PI * 2;
+        // Circulo no plano da orbita: combinacao da base u,v perpendicular ao
+        // eixo. E o que poe cada orbita num plano proprio dentro da esfera.
+        const ca = Math.cos(th) * o.raio;
+        const sb = Math.sin(th) * o.raio * o.achata;
+        const base = {
+          x: o.u.x * ca + o.v.x * sb,
+          y: o.u.y * ca + o.v.y * sb,
+          z: o.u.z * ca + o.v.z * sb,
+        };
+        const p = girar(base, ay, ax);
+        /* ⚠️ moveTo quando o traco reaparece, nao um path unico: a orbita entra
+           e sai da metade desenhada neste passe, e um path continuo ligaria os
+           pedacos com uma corda reta atravessando a esfera. */
+        if (frente ? p.z < 0 : p.z >= 0) { abriu = false; continue; }
+        const q = proj(p.x, p.y, p.z);
+        if (!abriu) { ctx.moveTo(q.X, q.Y); abriu = true; } else { ctx.lineTo(q.X, q.Y); }
+      }
+      /* ⚠️ ATENUA a orbita vista DE PERFIL, e isto corrige um defeito real.
+
+         Quando o eixo do plano orbital fica perpendicular a visao, a elipse
+         projetada colapsa numa LINHA RETA passando pelo centro. Com trinta
+         orbitas em eixos distribuidos sempre ha algumas nessa posicao, e
+         enquanto todas eram finas isso passava despercebido. Ao dar 2.4px e
+         alfa alto as mestras, as que calharam de perfil viraram riscos grossos
+         cruzando o miolo: a esfera ganhou um "X" no meio.
+
+         `abertura` e o cosseno entre o eixo e a direcao da camera: 0 de
+         perfil, 1 de frente. Quem esta de perfil perde peso e volta a ser
+         estrutura de fundo, que e onde deve estar. */
+      const eixoG = girar(
+        {
+          x: o.u.y * o.v.z - o.u.z * o.v.y,
+          y: o.u.z * o.v.x - o.u.x * o.v.z,
+          z: o.u.x * o.v.y - o.u.y * o.v.x,
+        },
+        ay, ax
+      );
+      const abertura = Math.min(1, Math.abs(eixoG.z) / 0.42);
+      const perfil = 0.3 + abertura * 0.7;
+
+      const a = o.alfa * (frente ? 1 : 0.42) * (0.8 + calor * 0.3) * perfil;
+      ctx.strokeStyle = o.frio ? C_FRIO(a) : C_LINHA(a);
+      ctx.lineWidth = o.larg * (frente ? 1 : 0.7) * (0.55 + perfil * 0.45);
+      ctx.stroke();
+
+      /* ⚠️ Segundo passe: um ARCO da orbita, mais claro, percorrendo a volta.
+
+         Na referencia nenhuma linha tem brilho uniforme: cada uma acende em
+         trechos. Alfa constante le como arame; trecho aceso le como corrente
+         passando. Este e o passe que da vida.
+
+         E um arco contiguo e NAO alfa por segmento: variar o alfa ponto a
+         ponto exigiria um stroke por segmento (128 por orbita, 3840 por
+         quadro) e derrubaria o quadro. Dois paths por orbita custam quase
+         nada. */
+      if (!frente) continue;
+      const centroArco = (o.rot + t * (0.22 + o.vel)) % (Math.PI * 2);
+      const meia = 0.38;
+      abriu = false;
+      ctx.beginPath();
+      for (let s = 0; s <= passos; s++) {
+        const th = (s / passos) * Math.PI * 2;
+        let d = Math.abs(th - centroArco);
+        if (d > Math.PI) d = Math.PI * 2 - d;
+        if (d > meia) { abriu = false; continue; }
+        const ca = Math.cos(th) * o.raio;
+        const sb = Math.sin(th) * o.raio * o.achata;
+        const base = {
+          x: o.u.x * ca + o.v.x * sb,
+          y: o.u.y * ca + o.v.y * sb,
+          z: o.u.z * ca + o.v.z * sb,
+        };
+        const p = girar(base, ay, ax);
+        if (p.z < 0) { abriu = false; continue; }
+        const q = proj(p.x, p.y, p.z);
+        if (!abriu) { ctx.moveTo(q.X, q.Y); abriu = true; } else { ctx.lineTo(q.X, q.Y); }
+      }
+      ctx.strokeStyle = C_LUZ((o.mestra ? 0.8 : 0.36) * perfil);
+      ctx.lineWidth = o.larg * 1.1 * perfil;
+      ctx.lineCap = "round";
+      ctx.stroke();
     }
   }
 
-  /* ─── Imagem secundaria (anel de Einstein) ───
-     Alem da poeira defletida grao a grao, o disco inteiro aparece uma segunda
-     vez como um anel fino contornando a sombra: e a luz que deu meia volta no
-     buraco antes de escapar. No Gargantua e essa imagem que forma o arco
-     subindo por cima e descendo por baixo da esfera preta, e sem ela a cena le
-     como "planeta com aneis" em vez de buraco negro.
-
-     Desenhada como anel circular (nao elipse): a imagem secundaria perde a
-     inclinacao do disco original, porque a luz foi curvada para fora do plano.
-     Mais intensa nos polos, onde o disco real nao cobre. */
-  function desenharAnelEinstein(t, calor) {
-    const resp = 0.5 + 0.5 * Math.sin(t * 0.32);
-    const intens = 0.55 + 0.45 * resp + calor * 0.4;
-
-    for (const [raio, largura, alfa] of [
-      [RC * 1.16, 2.6, 0.30],
-      [RC * 1.30, 1.8, 0.16],
-      [RC * 1.46, 1.2, 0.08],
-    ]) {
-      // Varre o anel em passos e modula pelo angulo: mais forte em cima e em
-      // baixo (onde |sin| e alto), porque de lado o disco real ja cobre.
-      const PASSOS = 72;
-      for (let i = 0; i < PASSOS; i++) {
-        const de = (i / PASSOS) * Math.PI * 2;
-        const ate = ((i + 1.4) / PASSOS) * Math.PI * 2;
-        const meio = (de + ate) / 2;
-        const polar = Math.pow(Math.abs(Math.sin(meio)), 1.5);
-        const a = alfa * intens * (0.18 + 0.82 * polar) * brilhoDoppler(meio);
-        if (a < 0.004) continue;
-        ctx.beginPath();
-        ctx.arc(CX, CY, raio, de, ate);
-        ctx.strokeStyle = `rgba(255,205,140,${a})`;
-        ctx.lineWidth = largura;
-        ctx.stroke();
-      }
+  function desenharEspinhos(t, frente, ay, ax, calor) {
+    // Um beginPath para todos os espinhos da metade: sao 70 segmentos, e um
+    // stroke por segmento custa mais em troca de estado do que em pixel.
+    ctx.beginPath();
+    let algum = false;
+    for (const e of espinhos) {
+      const p = girar(e.dir, ay, ax);
+      if (frente ? p.z < 0 : p.z >= 0) continue;
+      const m = 1 + Math.sin(t * 0.7 + e.fase) * 0.07 + calor * 0.1;
+      const a = proj(p.x * e.de, p.y * e.de, p.z * e.de);
+      const b = proj(p.x * e.ate * m, p.y * e.ate * m, p.z * e.ate * m);
+      ctx.moveTo(a.X, a.Y);
+      ctx.lineTo(b.X, b.Y);
+      algum = true;
     }
+    if (!algum) return;
+    ctx.strokeStyle = C_LINHA(frente ? 0.4 : 0.13);
+    ctx.lineWidth = frente ? 0.6 : 0.45;
+    ctx.stroke();
+
+    // Ponta: so em parte dos espinhos, e e o que cria hierarquia entre eles.
+    for (const e of espinhos) {
+      if (!e.ponta) continue;
+      const p = girar(e.dir, ay, ax);
+      if (frente ? p.z < 0 : p.z >= 0) continue;
+      const m = 1 + Math.sin(t * 0.7 + e.fase) * 0.07 + calor * 0.1;
+      const b = proj(p.x * e.ate * m, p.y * e.ate * m, p.z * e.ate * m);
+      const cint = 0.5 + (Math.sin(t * 1.8 + e.fase) + 1) / 2 * 0.5;
+      ctx.beginPath();
+      ctx.arc(b.X, b.Y, (frente ? 1.1 : 0.6) * b.k * cint, 0, Math.PI * 2);
+      ctx.fillStyle = e.frio ? C_FRIO(frente ? 0.75 : 0.18) : C_LUZ(frente ? 0.7 : 0.16);
+      ctx.fill();
+    }
+  }
+
+  function desenharPacotes(t, frente, ay, ax, calor) {
+    for (const pc of pacotes) {
+      const e = pc.esp;
+      const p = girar(e.dir, ay, ax);
+      if (frente ? p.z < 0 : p.z >= 0) continue;
+      let u = (t * pc.vel * (0.7 + calor * 0.8) + pc.fase) % 1;
+      if (pc.volta) u = 1 - u;
+      const d = e.de + (e.ate - e.de) * u;
+      const vida = Math.sin(u * Math.PI);
+      if (vida <= 0.02) continue;
+      const q = proj(p.x * d, p.y * d, p.z * d);
+      const dAnt = d - (pc.volta ? -1 : 1) * 0.09;
+      const qa = proj(p.x * dAnt, p.y * dAnt, p.z * dAnt);
+      ctx.beginPath();
+      ctx.moveTo(qa.X, qa.Y);
+      ctx.lineTo(q.X, q.Y);
+      ctx.strokeStyle = C_LUZ((frente ? 0.8 : 0.18) * vida);
+      ctx.lineWidth = (frente ? 1.3 : 0.7) * q.k;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+  }
+
+  /* ─── Nucleo ───
+     ⚠️ PEQUENO e discreto, e isso e correcao de erro medido. A versao anterior
+     usava raio 0.66R com gradiente, vortice, lente e bloom somados em
+     `lighter`: o centro saturava em branco puro e engolia a estrutura. Na
+     referencia o miolo e um ponto de luz contido, nao um sol.
+
+     E o unico lugar onde `lighter` e usado, de proposito. */
+  /* ─── Nucleo ───
+     Na referencia o miolo NAO e um borrao de luz: e um ponto nitido cercado de
+     aneis concentricos finos e de tracos radiais curtos, como a iris de um
+     instrumento. A estrutura e que o torna interessante, nao o brilho.
+
+     ⚠️ Duas versoes anteriores erraram aqui e pelo mesmo motivo: raio grande
+     (0.66R) com gradiente, vortice, lente e bloom somados em `lighter`. Medido
+     com getImageData: centro em rgb(255,255,255) e 2,8% da tela estourada. Luz
+     somada apaga forma. O brilho aqui e pequeno e tem teto. */
+  function desenharNucleo(t, calor, pulso) {
+    const bate = 1 + Math.sin(t * 1.3) * 0.06 + pulso * 0.12 + calor * 0.07;
+    const r0 = R * 0.19 * bate;
+
+    // 1. Brilho central, contido. Unico `lighter` do arquivo.
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const g = ctx.createRadialGradient(CX, CY, 0, CX, CY, r0 * 2.6);
+    g.addColorStop(0, C_LUZ(0.98));
+    g.addColorStop(0.28, C_FORTE(0.42));
+    g.addColorStop(1, "rgba(255, 150, 40, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(CX, CY, r0 * 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 2. Ponto solido: da o centro exato, que o gradiente sozinho nao marca.
+    ctx.beginPath();
+    ctx.arc(CX, CY, r0 * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = C_LUZ(0.95);
+    ctx.fill();
+
+    /* 3. Aneis concentricos achatados, cada um no seu ritmo.
+       Giram em velocidades diferentes de proposito: no mesmo ritmo leriam como
+       um unico objeto rigido, e o efeito de instrumento se perde. */
+    for (let i = 0; i < 3; i++) {
+      const rr = r0 * (1.5 + i * 1.15) * bate;
+      const ang = t * (0.5 - i * 0.26) + i * 1.1;
+      ctx.beginPath();
+      ctx.ellipse(CX, CY, rr, rr * (0.3 + i * 0.16), ang, 0, Math.PI * 2);
+      ctx.strokeStyle = C_FORTE(0.62 - i * 0.12 + calor * 0.15);
+      ctx.lineWidth = 0.9 - i * 0.18;
+      ctx.stroke();
+    }
+
+    /* 4. Tracos radiais curtos em volta: e o detalhe que faz o miolo parecer
+       um mecanismo lendo dados, e nao uma bolinha acesa. */
+    const N = 20;
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2 + t * 0.2;
+      const vivo = (Math.sin(i * 2.7 + t * 1.6) + 1) / 2;
+      const de = r0 * 3.1, ate = de + r0 * (0.5 + vivo * 1.5);
+      ctx.moveTo(CX + Math.cos(a) * de, CY + Math.sin(a) * de * 0.55);
+      ctx.lineTo(CX + Math.cos(a) * ate, CY + Math.sin(a) * ate * 0.55);
+    }
+    ctx.strokeStyle = C_FORTE(0.5 + calor * 0.2);
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
   }
 
   function draw(ms) {
-    /* ⚠️ Sai cedo quando a cena esta ESCONDIDA, e isso nao e micro-otimizacao.
-       `criarBolha()` e `abrirConversa()` poem `hidden` na tela de boas-vindas,
-       que vira `display:none`. O navegador NAO throttla o rAF por isso (so a
-       troca de aba throttla), entao o quadro inteiro continuava sendo desenhado
-       para ninguem durante a conversa toda: ~1110 fillRect de poeira, 34 graos,
-       70 estrelas, 37 gradientes alocados e ~350 arcos com stroke, a 60 fps.
-       Num Celeron de 2 nucleos e no celular, isso e a conta mais cara da tela.
-
-       `offsetParent === null` cobre display:none em qualquer ancestral e custa
-       uma leitura de layout. Continua agendando o proximo quadro para a cena
-       voltar sozinha quando o usuario clicar em CIPHER ou NOVA. */
-    if (canvas.offsetParent === null) {
-      rafId = requestAnimationFrame(draw);
-      return;
-    }
-
-    /* ⚠️ Durante a geracao a cena desenha a 20 fps em vez de 60, e isso NAO e
-       economia de bateria: e o unico jeito de a animacao parar de competir com
-       a propria resposta que o usuario esta esperando.
-
-       Medido em 31/10/2026, com a aba do Cipher aberta: o processo de GPU do
-       Chrome marcava 45% de CPU e o load do Mac batia 10,4. O llama.cpp roda a
-       inferencia no METAL, a mesma GPU que o canvas usa, entao os dois disputam
-       o mesmo recurso. A geracao caiu de 18 tok/s para 5,6 tok/s nessa briga.
-
-       Contraintuitivo de proposito: a versao anterior deixava a cena MAIS
-       intensa enquanto gerava (ondas em rajada, jatos crescendo), que e
-       exatamente quando ela tem de sair da frente. O movimento continua visivel
-       a 20 fps; o que some e um terco do custo de GPU. */
-    if (state.isLoading === true) {
-      if (ms - ultimoQuadroPesado < 50) {
-        rafId = requestAnimationFrame(draw);
-        return;
-      }
-      ultimoQuadroPesado = ms;
-    }
-
     const t = ms / 1000;
-    /* ⚠️ save/restore no par com o try: desenharCorpo() usa `clip()`, e uma
-       excecao no meio dele deixaria o clip ATIVO para sempre. O catch mantem o
-       laco vivo, entao a cena encolheria para o recorte do anel de foton e
-       assim ficaria, com exatamente uma linha no console (avisouErroNucleo
-       garante isso). Um lancamento unico viraria degradacao permanente. */
     ctx.save();
     try {
+      /* ⚠️ `clearRect`, nunca rastro por `destination-out`: ver o aviso no
+         cabecalho. O rastro travava o alfa em 1-2/255 e acendia o retangulo
+         inteiro, que era o "fundo quadrado". */
       ctx.clearRect(0, 0, SIZE, SIZE);
 
       const gerando = state.isLoading === true;
       const falando = voz.falando === true;
-      // dt real entre quadros: o decaimento do pulso nao pode depender do fps.
-      const pulso = voz.consumirPulso(Math.min(0.05, t - ultimoT));
-      ultimoT = t;
-
-      // "Calor" e a intensidade geral da cena. Um escalar so, consumido por
-      // todas as camadas, mantem a reacao coerente: tudo esquenta junto.
+      const pulso = voz.consumirPulso(1 / 60);
       const calor = (gerando ? 0.5 : 0) + (falando ? 0.3 : 0) + pulso * 0.4;
+
+      /* Velocidade NAO uniforme: giro perfeitamente constante e a assinatura
+         de objeto 3D de demo e o olho reconhece. Integrado a mao em funcao de
+         `t`, nao acumulado por quadro, para a aba em segundo plano nao
+         desincronizar. */
+      const base = 0.14 + (gerando ? 0.16 : 0) + (falando ? 0.08 : 0);
+      const ay = t * base + Math.sin(t * 0.17) * 0.18;
+      const ax = Math.sin(t * 0.21) * 0.2 + 0.1;
 
       pulsar(t, gerando, falando, pulso);
 
-      // 1. halo externo: luz do disco espalhada no "ar".
-      // Contido de proposito: uma versao anterior ia a R*1.53 com alfa alto e
-      // o laranja lavava a area de chat inteira, deixando a cena sem contraste.
-      const haloA = 0.035 + 0.02 * Math.sin(t * 0.22) + calor * 0.04;
-      const halo = ctx.createRadialGradient(CX, CY, RC * 0.9, CX, CY, R * (R_MAX + 0.05));
-      halo.addColorStop(0, `rgba(255,150,46,${haloA * 1.5})`);
-      halo.addColorStop(0.5, `rgba(210,84,14,${haloA * 0.7})`);
-      halo.addColorStop(1, "rgba(140,46,8,0)");
-      ctx.fillStyle = halo;
-      ctx.fillRect(0, 0, SIZE, SIZE);
+      // 1. metade de TRAS.
+      desenharOrbitas(t, false, ax, calor);
+      desenharEspinhos(t, false, ay, ax, calor);
+      desenharPontos(t, false, ay, ax, calor);
+      desenharPacotes(t, false, ay, ax, calor);
 
-      desenharEstrelas(t);
+      // 2. nucleo.
+      desenharNucleo(t, calor, pulso);
 
-      // 2. metade de TRAS do disco.
-      desenharArcos(t, false, calor);
-      desenharPoeira(t, false, calor);
-      desenharGraos(t, false, calor);
+      // 3. metade da FRENTE, por cima do nucleo.
+      desenharEspinhos(t, true, ay, ax, calor);
+      desenharOrbitas(t, true, ax, calor);
+      desenharPontos(t, true, ay, ax, calor);
+      desenharPacotes(t, true, ay, ax, calor);
 
-      // 3. corpo (tapa o que ficou atras).
-      desenharJatos(t, gerando, calor);
-      desenharCorpo(t, calor);
-
-      // 3b. imagem secundaria: sai de tras da sombra, por isso vem depois do
-      //     corpo e antes da poeira da frente.
-      desenharAnelEinstein(t, calor);
-
-      // 4. metade da FRENTE do disco, por cima do corpo.
-      desenharPoeira(t, true, calor);
-      desenharGraos(t, true, calor);
-      desenharArcos(t, true, calor);
-
-      // 5.
+      // 4.
       desenharPulsos(t);
     } catch (erro) {
-      /* Um quadro que falha nao pode matar a animacao: sem o catch, qualquer
-         excecao aqui congela a tela inicial para sempre.
-
-         ⚠️ Mas o catch MUDO custou caro em 2026-10-31: um erro dentro do draw
-         deixava a cena pela metade (so o halo pintava) e nao havia nada no
-         console — o sintoma parecia bug de CSS ou de layout, e a investigacao
-         foi feita lendo pixel do canvas. Loga UMA vez: o suficiente para dizer
-         onde olhar, sem inundar o console a 60 fps. */
-      if (!avisouErroNucleo) {
-        avisouErroNucleo = true;
+      /* Um quadro que falha nao pode matar a animacao. Loga UMA vez: o catch
+         mudo de uma versao anterior custou investigacao lendo pixel do canvas,
+         porque a cena ficava pela metade sem nada no console. */
+      if (!avisouErro) {
+        avisouErro = true;
         console.error("[nucleo] quadro falhou, a cena fica incompleta:", erro);
       }
     } finally {
@@ -3038,7 +3002,7 @@ function init() {
   });
 
   initCampoEstelar();
-  initNucleoOrbital();
+  initNucleoCipher();
   initUpload();
   miniGlobo = criarMiniGlobo();
   voz.iniciar();
