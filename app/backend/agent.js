@@ -892,6 +892,7 @@ NÃO GRAVE (responda [] nesses casos, que são a maioria):
 Regras de escrita:
 - Português, uma frase por linha, no máximo 200 caracteres.
 - Específico o suficiente para mudar uma decisão futura. "Ser mais cuidadoso" não serve.
+- NÃO cite nome de arquivo, caminho nem valor daquela conversa. A lição tem de valer para o próximo caso parecido, com outro arquivo. Escreva a CLASSE do problema ("arquivo com subrelatório"), não o exemplo ("pessoa_imprimir_3.jrxml").
 - Nunca inclua senha, token, chave, e-mail nem caminho com credencial.
 
 Responda SOMENTE um array JSON, sem markdown e sem explicação, no formato:
