@@ -2318,6 +2318,31 @@ function initNucleoCipher() {
          visivel ao comparar lado a lado. */
       mestra: i % 10 === 0,
       larg: i % 10 === 0 ? 1.7 : (aleat(i, 6) > 0.75 ? 1.0 : 0.7),
+      /* ─── Onda do traco ───
+         Tres harmonicos com fase propria, somados ao raio enquanto a orbita e
+         percorrida: o grave ondula, os agudos tremem. E o que troca o traco de
+         compasso pelo traco de osciloscopio.
+
+         ⚠️ Soma de senos e NAO `Math.random()` por ponto. Aleatorio puro
+         produz serrilhado que muda a cada quadro e pisca; a soma de senos da
+         uma curva continua e tremida, que e o que a referencia mostra. E,
+         sendo funcao do angulo e do tempo, a onda acompanha a orbita em vez de
+         ferver no lugar.
+
+         ⚠️ A amplitude da MESTRA e menor de proposito: ela e o elemento
+         grosso e brilhante, e tremor forte numa linha de 1.7px le como defeito
+         de renderizacao, nao como textura. */
+      f1: 4 + Math.floor(aleat(i, 40) * 6),
+      f2: 11 + Math.floor(aleat(i, 41) * 12),
+      f3: 26 + Math.floor(aleat(i, 42) * 18),
+      /* ⚠️ Amplitude BAIXA. A primeira calibragem usou mais que o dobro
+         disto e as orbitas viraram espaguete: a onda passou a definir a forma
+         em vez de texturizar o traco. Na referencia o fio e tremido, nao
+         ondulado. Se for mexer, mexa aqui e olhe a tela. */
+      a1: (i % 10 === 0 ? 0.004 : 0.009) + aleat(i, 43) * 0.013,
+      a2: (i % 10 === 0 ? 0.002 : 0.005) + aleat(i, 44) * 0.008,
+      a3: 0.0015 + aleat(i, 45) * 0.005,
+      ph: aleat(i, 46) * 6.283,
       alfa: i % 10 === 0 ? 0.95 : 0.3 + aleat(i, 7) * 0.3,
       frio: aleat(i, 8) > 0.86,
     });
@@ -2479,7 +2504,11 @@ function initNucleoCipher() {
   }
 
   function desenharOrbitas(t, frente, ax, calor) {
-    const passos = 128;
+    /* ⚠️ Subiu de 128 para 190 junto com a onda. O harmonico mais agudo
+       chega a 44 ciclos na volta: com 128 passos a amostragem fica abaixo de
+       3 pontos por ciclo e a curva serrilha em vez de tremer, que e o oposto
+       do efeito. Nyquist vale para geometria tambem. */
+    const passos = 190;
     for (const o of orbitas) {
       const ay = o.rot + t * o.vel * (1 + calor * 0.6);
       let abriu = false;
@@ -2488,8 +2517,15 @@ function initNucleoCipher() {
         const th = (s / passos) * Math.PI * 2;
         // Circulo no plano da orbita: combinacao da base u,v perpendicular ao
         // eixo. E o que poe cada orbita num plano proprio dentro da esfera.
-        const ca = Math.cos(th) * o.raio;
-        const sb = Math.sin(th) * o.raio * o.achata;
+        // Onda somada ao raio: o traco deixa de ser liso e ganha a textura
+        // irregular da referencia, sem sair do plano da orbita.
+        const onda =
+          Math.sin(th * o.f1 + o.ph + t * 0.22) * o.a1 +
+          Math.sin(th * o.f2 + o.ph * 1.7 - t * 0.15) * o.a2 +
+          Math.sin(th * o.f3 + o.ph * 2.3 + t * 0.36) * o.a3;
+        const rOnda = o.raio * (1 + onda);
+        const ca = Math.cos(th) * rOnda;
+        const sb = Math.sin(th) * rOnda * o.achata;
         const base = {
           x: o.u.x * ca + o.v.x * sb,
           y: o.u.y * ca + o.v.y * sb,
@@ -2551,8 +2587,16 @@ function initNucleoCipher() {
         let d = Math.abs(th - centroArco);
         if (d > Math.PI) d = Math.PI * 2 - d;
         if (d > meia) { abriu = false; continue; }
-        const ca = Math.cos(th) * o.raio;
-        const sb = Math.sin(th) * o.raio * o.achata;
+        /* ⚠️ MESMA onda da linha de base, com os mesmos coeficientes: se o
+           arco aceso usar outro calculo, ele desenha ao lado do fio em vez de
+           em cima dele, e o resultado le como linha dupla. */
+        const onda2 =
+          Math.sin(th * o.f1 + o.ph + t * 0.22) * o.a1 +
+          Math.sin(th * o.f2 + o.ph * 1.7 - t * 0.15) * o.a2 +
+          Math.sin(th * o.f3 + o.ph * 2.3 + t * 0.36) * o.a3;
+        const r2 = o.raio * (1 + onda2);
+        const ca = Math.cos(th) * r2;
+        const sb = Math.sin(th) * r2 * o.achata;
         const base = {
           x: o.u.x * ca + o.v.x * sb,
           y: o.u.y * ca + o.v.y * sb,
