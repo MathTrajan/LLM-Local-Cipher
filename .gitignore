@@ -25,6 +25,12 @@ AGENTS.md
 # varredura e teria entrado no commit.
 *.local.md
 
+# Mesma regra do `*.local.md`, para CÓDIGO privado. Nasceu em 2026-11-14 com os
+# casos da bancada de avaliação: `casos-a2o.local.js` aponta para o clone do
+# repositório privado da organização e `casos-perfil.local.js` cita porta, banco
+# e domínio de produção. Generalizado por sufixo, não por nome de arquivo.
+*.local.js
+
 # Saídas geradas
 app/graphify-out/
 

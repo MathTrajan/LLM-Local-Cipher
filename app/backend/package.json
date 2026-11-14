@@ -10,6 +10,7 @@
     "indexar": "node scripts/indexar-documentos.js",
     "checar": "node scripts/checar-travessao.js",
     "senha": "node scripts/gerar-senha.js",
+    "avaliar": "node scripts/avaliar.js",
     "testar": "node scripts/testar-arquivos.js && node scripts/testar-indice.js && node scripts/testar-relatorio.js && node scripts/testar-aprendizado.js && node scripts/checar-travessao.js --autoteste"
   },
   "dependencies": {
