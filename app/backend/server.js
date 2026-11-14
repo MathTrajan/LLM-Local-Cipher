@@ -8,7 +8,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 
-const { getEnvString } = require("./config");
+const { getEnvString, autonomiaLigada } = require("./config");
 const agent = require("./agent");
 const localProvider = require("./providers/local");
 const rag = require("./rag");
@@ -388,11 +388,10 @@ function registrarPropostas(toolCalls, finishReason) {
    "o modelo se confundiu" e escrita em disco. Ligar vale a pena no Mac, onde o
    dono e o unico usuario; em producao exige decisao explicita por
    CIPHER_AUTONOMIA=1. */
-const AUTONOMIA = (() => {
-  const bruto = getEnvString("CIPHER_AUTONOMIA", "");
-  if (bruto !== "") return bruto === "1";
-  return !ATRAS_DE_PROXY; // local liga; producao exige decisao explicita
-})();
+/* A decisao mora em config.autonomiaLigada(), nao aqui: o agent.js precisa da
+   MESMA resposta para nao prometer ao modelo que nada acontece sozinho. Ver o
+   comentario de lá, que registra o dia em que as duas pontas divergiram. */
+const AUTONOMIA = autonomiaLigada();
 
 /**
  * Executa as acoes nao destrutivas e devolve a lista com o resultado dentro.

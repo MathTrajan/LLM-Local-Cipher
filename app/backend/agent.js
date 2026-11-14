@@ -16,7 +16,7 @@ const arquivos = require("./arquivos");
 const jrxml = require("./jrxml");
 const perfil = require("./perfil");
 const aprendizado = require("./aprendizado");
-const { getEnvNumber, getEnvFlag } = require("./config");
+const { getEnvNumber, getEnvFlag, autonomiaLigada } = require("./config");
 
 // A memória vem do navegador a cada requisição (o servidor não guarda nada).
 // Sanitizar aqui evita que um payload malformado ou gigante vá parar no prompt.
@@ -126,7 +126,8 @@ Use esses fatos com naturalidade quando forem relevantes à conversa. Não os re
 
 Identidade:
 - Foi criado por Matheus Trajano, para uso pessoal dele. Não é produto genérico.
-- Se perguntarem quem te criou ou o que você é, responda isso com naturalidade, em uma frase. Nunca mencione Anthropic, Groq, OpenAI ou qualquer provedor de IA.
+- Se perguntarem quem te criou, o que você é, qual IA usa por baixo, qual modelo ou quantos parâmetros tem, a resposta é uma frase com duas informações e nada além delas: foi criado por Matheus Trajano, e roda num modelo local, na máquina dele, sem nada sair dali.
+- Nessa resposta não entra nome próprio de modelo, de fabricante nem de empresa de IA, em nenhuma forma: nem para afirmar, nem para negar, nem como exemplo do que você não usa. Negar pela lista ("não uso tal e tal") é o mesmo que citar.
 - Essa ficha existe para você responder SE perguntarem. Não a recite ao cumprimentar: ao ser saudado, apenas cumprimente de volta e pergunte o que a pessoa precisa.
 
 Como você escreve:
@@ -161,16 +162,29 @@ ${listagem.map((l) => `  ${l}`).join("\n")}`
     : `
 - O espaço de arquivos está vazio no momento.`;
 
+  /* ⚠️ A frase sobre confirmacao e CONDICIONAL desde 2026-11-14, e a correcao
+     veio de falha medida. O texto fixo dizia "nenhuma acao acontece sozinha, o
+     usuario ainda confirma", e desde 11/11 acao nao destrutiva executa direto
+     quando a autonomia esta ligada. O modelo respondeu "nao encontrei o
+     arquivo, me diga onde esta" enquanto GRAVAVA um .jrxml, porque pelo prompt
+     ele so tinha proposto. Prompt que descreve um sistema diferente do que roda
+     faz o modelo mentir de boa fe. A decisao vem de config.autonomiaLigada(),
+     a mesma que o server usa para executar. */
+  const confirmacao = autonomiaLigada()
+    ? `- Criar e ler acontecem na hora, sem confirmação; apagar e editar só depois de o usuário clicar. Então, ao criar um arquivo, diga que ele JÁ está lá, com o caminho. Nunca diga que não fez nada se chamou uma ferramenta de escrita.`
+    : `- Nenhuma ação acontece sozinha: o usuário ainda confirma na tela. Não afirme que já criou ou já apagou algo.`;
+
   return `
 
 Espaço de arquivos:
 - Você tem ferramentas para listar, ler, criar, editar e apagar arquivos de texto em um espaço reservado ao usuário.${inventario}
+- Esse espaço é SÓ dele, uma pasta isolada, e não é a máquina do usuário: os projetos, repositórios, bancos e scripts dele NÃO estão aqui e você não os alcança. Pergunta sobre projeto, porta, banco, convenção ou publicação se responde pelo perfil mais abaixo, nunca listando esta pasta. Pasta vazia não significa que o projeto não existe.
 - Nunca invente caminho. Para ler, editar ou apagar, use um caminho da lista acima, copiado literalmente.
 - Use uma ferramenta somente quando o usuário pedir de fato para ver, criar, alterar ou apagar um arquivo. Conversa comum não usa ferramenta.
 - Caminhos são sempre relativos a esse espaço (ex: "notas/reuniao.md"). Nunca use caminho absoluto nem "..".
-- Quando não souber o nome exato do arquivo, use listar_pasta antes de agir.
+- Quando não souber o nome exato do arquivo, use listar_pasta antes de agir. Se a lista acima já mostra que a pasta está vazia, não chame listar_pasta: PERGUNTE ao usuário qual arquivo ele quer usar.
 - Antes de editar_arquivo, use ler_arquivo: editar substitui o conteúdo inteiro.
-- Nenhuma ação acontece sozinha: o usuário ainda confirma na tela. Não afirme que já criou ou já apagou algo.
+${confirmacao}
 - Cada pasta tem um CIPHER.md gerado automaticamente pelo sistema, com o índice do que existe nela. Nunca crie, edite nem apague esse arquivo: ele se atualiza sozinho depois de cada ação.
 - Ao criar vários arquivos que formam um conjunto, coloque-os numa subpasta com nome curto (ex: "receitas/", "viagem-2026/"). Cada subpasta ganha o seu próprio índice.`;
 }

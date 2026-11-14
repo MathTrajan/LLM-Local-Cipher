@@ -177,6 +177,45 @@ function validarExtensao(alvo) {
   }
 }
 
+/**
+ * `.jrxml` novo nao nasce por `criar_arquivo`: so pelas ferramentas oficiais.
+ *
+ * ⚠️ Isto fecha a PORTA DOS FUNDOS do montador, medida na bancada em
+ * 2026-11-14. Pedido real ("inserir no relatorio de parcelas a coluna de
+ * tomador") numa sandbox sem arquivo de origem: em vez de pedir o arquivo, o
+ * modelo chamou `criar_arquivo` e escreveu um .jrxml do zero, com
+ * `queryString` vazia, quatro fields inventados (`parcela`, `valor`,
+ * `data_vencimento`, `tomador`), nenhum parametro do padrao, nenhum topbar e
+ * nome de campo em snake_case. O arquivo passou no validador de XML e no de
+ * padrao, porque nao havia cor nem fonte fora da lista para reprovar.
+ *
+ * Isso e exatamente o "arquivo valido e inutil" que o projeto combateu em
+ * 11/11, por uma rota que nao tinha guarda nenhuma: TODAS as protecoes de
+ * contrato vivem em `gerar_relatorio_a2o` e `gerar_ficha_a2o` (herdar
+ * parametros e fields do backup sem mudar nome, classe nem ordem; recusar
+ * ficha e composto; conferidor oficial). `criar_arquivo` aceita texto solto, e
+ * texto solto nao tem como herdar contrato.
+ *
+ * E a resposta ao usuario dizia "nao encontrei o arquivo, me informe onde
+ * esta" ENQUANTO gravava: quem le o chat nao fica sabendo que existe arquivo
+ * novo no disco.
+ *
+ * Editar segue permitido: ali existe arquivo de origem, backup em `.backups/`
+ * e o validador roda. O que nao pode e INVENTAR contrato do nada.
+ */
+function recusarJrxmlAvulso(alvo) {
+  if (path.extname(alvo).toLowerCase() !== ".jrxml") return;
+  throw new ErroArquivo(
+    `.jrxml nao se escreve a mao por criar_arquivo: o contrato (parametros e fields) tem de ser ` +
+      `herdado de um arquivo do padrao, com o mesmo nome, a mesma classe e a mesma ordem, e o ` +
+      `topbar vem do gerador oficial. Use gerar_relatorio_a2o para LISTAGEM (tabela, uma linha ` +
+      `por registro) ou gerar_ficha_a2o para FICHA (um registro por pagina). Se nao houver ` +
+      `.jrxml de origem na pasta, PERGUNTE ao usuario qual arquivo serve de base em vez de ` +
+      `montar um do zero: campo inventado quebra a emissao no servidor.`,
+    "JRXML_EXIGE_FERRAMENTA"
+  );
+}
+
 function validarTamanho(conteudo) {
   const bytes = Buffer.byteLength(String(conteudo ?? ""), "utf8");
   if (bytes > MAX_BYTES) {
@@ -300,6 +339,13 @@ async function criarArquivo({ caminho, conteudo = "", ...opcoes } = {}) {
   const alvo = resolverSeguro(caminho);
   recusarSeForIndice(alvo);
   validarExtensao(alvo);
+  /* ⚠️ Incondicional, SEM porta de servico por argumento. A primeira versao
+     aceitava um `viaFerramentaA2O: true` para as ferramentas oficiais passarem,
+     e isso era um buraco: os argumentos chegam do modelo como JSON e nada
+     valida propriedade extra, entao bastava ele incluir a flag para burlar a
+     guarda. As ferramentas oficiais nao precisam dela porque gravam direto em
+     `gerarRelatorioA2O` e `gerarFichaA2O`, sem passar por aqui. */
+  recusarJrxmlAvulso(alvo);
   validarTamanho(conteudo);
   validarConteudoPorTipo(alvo, conteudo, { padraoA2O: opcoes.padraoA2O !== false });
 
@@ -823,6 +869,44 @@ async function gerarRelatorioA2O(spec = {}) {
   if (spec.herdarDe && !(await existeCaminho(spec.herdarDe))) {
     console.warn(`[a2o] herdarDe "${spec.herdarDe}" nao existe; vou procurar o .jrxml mais recente`);
     spec = { ...spec, herdarDe: null };
+  }
+
+  /* ⚠️ Sem `herdarDe`, a guarda de formato NAO RODAVA, e esse era o buraco da
+     recusa de 11/11: bastava o modelo omitir a origem para a tabela sair de
+     qualquer jeito, com os campos que ele informasse. Medido na bancada em
+     2026-11-14, com repeticao: pedindo para transformar um relatorio COMPOSTO
+     em listagem de tres colunas, uma tentativa em tres gravou o arquivo. As
+     outras duas recusaram, e e por isso que o defeito nao aparece sem repetir.
+     Recusa que funciona em dois de tres casos nao e recusa.
+
+     A correcao e procurar a origem quando ela nao foi informada, em vez de
+     seguir sem contrato: e o fluxo real ("subi o arquivo e pedi a versao
+     nova"), e o comentario acima ja prometia esse palpite sem ninguem
+     implementar. Sem nenhum .jrxml na pasta, recusa pedindo a base: contrato
+     inventado passa na validacao de XML e quebra a emissao no servidor. */
+  /* ⚠️ So quando o CONTRATO nao veio no pedido. Chamada que informa `campos`
+     ja traz o contrato e nao esta convertendo documento nenhum: e o caso dos
+     testes e do uso programatico. Buscar origem ali recusava 16 dos 120 casos
+     da suite com FORMATO_NAO_SUPORTADO no lugar do erro esperado, porque um
+     .jrxml de fixture com uma linha e classificado como ficha.
+
+     Limitacao que fica, medida e consciente: se o modelo informar `campos`
+     copiados de uma ficha e pedir tabela, a guarda de formato continua fora do
+     caminho. Fechar isso exige reordenar as guardas com 120 testes em cima, que
+     e o item aberto desde 11/11 e nao cabe junto desta correcao. */
+  if (!spec.herdarDe && !spec.campos?.length) {
+    const origem = await origemMaisRecente({ ignorar: spec.saida });
+    if (!origem) {
+      throw new ErroArquivo(
+        `Nao ha .jrxml na pasta para herdar o contrato, e sem contrato o relatorio sai com ` +
+          `parametros e campos inventados: passa na validacao de XML e quebra a emissao no ` +
+          `servidor. Pergunte ao usuario qual arquivo do padrao serve de base e informe o nome ` +
+          `em "herdarDe".`,
+        "SEM_ORIGEM"
+      );
+    }
+    console.log(`[a2o] herdarDe ausente: usando "${origem.nome}", o .jrxml mais recente`);
+    spec = { ...spec, herdarDe: origem.nome };
   }
 
   if (spec.herdarDe) {

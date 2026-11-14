@@ -38,15 +38,63 @@
 
 const fs = require("fs");
 const path = require("path");
+const { getEnvNumber } = require("./config");
 
 const PERFIL_PATH = path.join(__dirname, "data", "perfil.local.md");
 
-// Orcamento de contexto. SEMPRE disputa espaco com os trechos do RAG (3600
-// chars) no modo documentos; por isso e o mais apertado dos dois.
-const MAX_SEMPRE = 1400;
-const MAX_EXPANDIDO = 3000;
+/* Orcamento de contexto. SEMPRE disputa espaco com os trechos do RAG no modo
+   documentos; por isso continua o mais apertado dos dois.
+ *
+ * ⚠️ Os valores antigos (1400 e 3000) foram calibrados para o 3B, que tinha
+ * 4096 tokens de contexto. O modelo em uso desde 10/11/2026 tem 32768 medidos,
+ * e o orcamento comprometido no pior caso (prompt base, 60 fatos, modo
+ * relatorio, trechos do RAG e 5400 chars de licoes) nao passa de um terco
+ * disso. Manter o teto do 3B custava conhecimento curado por nada, e foi o que
+ * cortou a ultima regra do perfil em silencio.
+ *
+ * ⚠️ Perfil maior NAO e de graca: este bloco entra por ultimo, com o maior
+ * peso, e perfil errado e repetido com confianca total. Espaco a mais cobra
+ * curadoria a mais, nao despejo do CLAUDE.md inteiro aqui. */
+const MAX_SEMPRE = getEnvNumber("CIPHER_PERFIL_SEMPRE_CHARS", 2400, { min: 200, max: 20000 });
+const MAX_EXPANDIDO = getEnvNumber("CIPHER_PERFIL_EXPANDIDO_CHARS", 9000, { min: 200, max: 60000 });
 
 let cache = null; // { mtimeMs, sempre, expandido }
+
+/**
+ * Corta no teto SEM partir linha, e AVISA o que ficou de fora.
+ *
+ * ⚠️ Era `.slice(0, MAX)` puro e isso produziu uma falha calada que a bancada
+ * de avaliacao pegou em 2026-11-14: o EXPANDIDO tinha 3028 chars contra um teto
+ * de 3000, e os 28 cortados eram o fim da ultima regra do arquivo. O modelo
+ * recebia "Texto visivel ao usuario final dos sist" e nada mais — regra pela
+ * metade, sem erro, sem log, com peso maximo no prompt.
+ *
+ * Duas mudancas, e as duas importam:
+ *   1. corte em limite de LINHA, porque meia regra e pior que regra ausente:
+ *      o modelo completa o sentido que falta;
+ *   2. aviso no stderr com o que saiu, porque o sintoma de perfil truncado
+ *      (o Cipher ignorando uma convencao) e indistinguivel de modelo ruim.
+ */
+function cortarEmLinha(texto, teto, rotulo) {
+  if (texto.length <= teto) return texto;
+
+  const linhas = texto.split("\n");
+  const cabem = [];
+  let total = 0;
+  for (const linha of linhas) {
+    if (total + linha.length + 1 > teto) break;
+    cabem.push(linha);
+    total += linha.length + 1;
+  }
+
+  const sobrou = linhas.slice(cabem.length).join("\n").trim();
+  console.warn(
+    `[perfil] ⚠️ ${rotulo} tem ${texto.length} chars e o teto e ${teto}: ` +
+      `${linhas.length - cabem.length} linha(s) NAO chegam ao modelo.\n` +
+      `[perfil]    fora do prompt: ${JSON.stringify(sobrou.slice(0, 200))}`
+  );
+  return cabem.join("\n").trim();
+}
 
 /** Divide pelos cabecalhos `# SEMPRE` / `# EXPANDIDO`. Sem eles, tudo e SEMPRE. */
 function separarSecoes(bruto) {
@@ -64,8 +112,8 @@ function separarSecoes(bruto) {
   }
 
   return {
-    sempre: secoes.sempre.join("\n").trim().slice(0, MAX_SEMPRE),
-    expandido: secoes.expandido.join("\n").trim().slice(0, MAX_EXPANDIDO),
+    sempre: cortarEmLinha(secoes.sempre.join("\n").trim(), MAX_SEMPRE, "SEMPRE"),
+    expandido: cortarEmLinha(secoes.expandido.join("\n").trim(), MAX_EXPANDIDO, "EXPANDIDO"),
   };
 }
 
