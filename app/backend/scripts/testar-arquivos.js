@@ -96,6 +96,59 @@ async function recusa(nome, fn, codigoEsperado) {
   console.log("\n== ferramenta desconhecida ==");
   await recusa("nome inventado", () => a.executarFerramenta("rm_rf", { caminho: "x" }), "FERRAMENTA_DESCONHECIDA");
 
+  /* ⚠️ Estes seis casos existem por causa de uma REGRESSAO EM PRODUCAO de
+     2026-11-14. A guarda que proibe o modelo de escrever .jrxml a mao foi posta
+     no `criarArquivo`, e a rota `/arquivos/upload` grava pela mesma funcao: o
+     usuario deixou de conseguir subir .jrxml, que e o ponto de entrada do fluxo
+     inteiro do montador A2O. A suite tinha 26 casos de sandbox e NENHUM de
+     upload, entao os cinco scripts passaram verdes com o app quebrado.
+
+     A distincao que eles travam: a guarda vale para "modelo" e nao para
+     "usuario", e `origem` e parametro POSICIONAL de proposito, porque o modelo
+     controla o conteudo de `args` e nunca a posicao. */
+  console.log("\n== upload do usuario x escrita do modelo ==");
+  const JRXML_FORA_DO_PADRAO =
+    '<?xml version="1.0" encoding="UTF-8"?>\n<jasperReport name="enviado">' +
+    '<field name="campo0" class="java.lang.String"/>' +
+    "<title><band height=\"20\"/></title><detail><band height=\"18\"/></detail></jasperReport>";
+
+  await recusa(
+    "modelo NAO escreve .jrxml a mao",
+    () => a.executarFerramenta("criar_arquivo", { caminho: "inventado.md.jrxml", conteudo: JRXML_FORA_DO_PADRAO }),
+    "JRXML_EXIGE_FERRAMENTA"
+  );
+
+  const subido = await a.executarFerramenta(
+    "criar_arquivo",
+    { caminho: "enviado.jrxml", conteudo: JRXML_FORA_DO_PADRAO, padraoA2O: false },
+    "usuario"
+  );
+  ok("upload do usuario grava .jrxml", fs.existsSync(path.join(a.RAIZ, "enviado.jrxml")));
+  ok("upload regenera o indice", Array.isArray(subido.indices));
+
+  // Sobrescrever pelo upload (o "substituir" confirmado na tela) tem de passar
+  // pelo mesmo caminho, senao o segundo envio do mesmo arquivo falha.
+  const resubido = await a.executarFerramenta(
+    "editar_arquivo",
+    { caminho: "enviado.jrxml", conteudo: JRXML_FORA_DO_PADRAO, padraoA2O: false },
+    "usuario"
+  );
+  ok("upload com substituir grava", resubido.backup !== undefined);
+
+  // O arquivo que sobe e justamente o que esta FORA do padrao visual: exigir o
+  // padrao aqui recusava 81% dos .jrxml reais da empresa.
+  ok(
+    "upload nao exige o padrao visual",
+    fs.readFileSync(path.join(a.RAIZ, "enviado.jrxml"), "utf8").includes("enviado")
+  );
+
+  // XML quebrado continua recusado para os dois: a estrutura nunca e opcional.
+  await recusa(
+    "upload recusa .jrxml quebrado",
+    () => a.executarFerramenta("criar_arquivo", { caminho: "ruim.jrxml", conteudo: "<jasperReport><title>" }, "usuario"),
+    "JRXML_INVALIDO"
+  );
+
   console.log(`\nRESULTADO: ${passou} ok, ${falhou} falha(s)`);
   process.exit(falhou ? 1 : 0);
 })();

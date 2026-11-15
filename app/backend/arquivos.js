@@ -333,19 +333,35 @@ async function lerArquivo({ caminho } = {}) {
   };
 }
 
-async function criarArquivo({ caminho, conteudo = "", ...opcoes } = {}) {
+/**
+ * ⚠️ `origem` e o SEGUNDO parametro de proposito, e isso e o que o torna
+ * seguro: `executarFerramenta` chama `executar(args)` com um argumento so, e
+ * `args` e o JSON que vem do modelo. Nao existe forma de o modelo definir
+ * `origem` — ele nao controla a posicao dos parametros, so o conteudo do
+ * objeto. Uma flag DENTRO de `args` seria burlavel, e foi assim que a primeira
+ * versao desta guarda nasceu errada.
+ *
+ * "usuario" significa escrita que o PROPRIO usuario pediu, com arquivo e nome
+ * escolhidos por ele: hoje so o upload, onde o clique e o proprio envio.
+ */
+async function criarArquivo({ caminho, conteudo = "", ...opcoes } = {}, origem = "modelo") {
   garantirRaiz();
   conteudo = limparCercaDeCodigo(conteudo);
   const alvo = resolverSeguro(caminho);
   recusarSeForIndice(alvo);
   validarExtensao(alvo);
-  /* ⚠️ Incondicional, SEM porta de servico por argumento. A primeira versao
-     aceitava um `viaFerramentaA2O: true` para as ferramentas oficiais passarem,
-     e isso era um buraco: os argumentos chegam do modelo como JSON e nada
-     valida propriedade extra, entao bastava ele incluir a flag para burlar a
-     guarda. As ferramentas oficiais nao precisam dela porque gravam direto em
-     `gerarRelatorioA2O` e `gerarFichaA2O`, sem passar por aqui. */
-  recusarJrxmlAvulso(alvo);
+  /* ⚠️ A guarda vale para o MODELO, nunca para o upload, e essa distincao
+     custou uma regressao em producao em 2026-11-14: a versao anterior recusava
+     todo .jrxml aqui, e a rota `/arquivos/upload` grava por esta mesma funcao.
+     Resultado: o usuario deixou de conseguir subir .jrxml, que e o PONTO DE
+     ENTRADA do fluxo inteiro do montador A2O ("subi o arquivo e pedi a versao
+     nova"). Eu li o `criarArquivo` e nao procurei quem mais o chamava.
+
+     A guarda continua existindo porque o problema que ela resolve e real: o
+     modelo escrevendo .jrxml a mao contorna a heranca de contrato. Mas quem
+     sobe um arquivo proprio nao esta inventando contrato nenhum, e o arquivo
+     que sobe e justamente o que ainda esta FORA do padrao. */
+  if (origem !== "usuario") recusarJrxmlAvulso(alvo);
   validarTamanho(conteudo);
   validarConteudoPorTipo(alvo, conteudo, { padraoA2O: opcoes.padraoA2O !== false });
 
@@ -1509,6 +1525,73 @@ const FERRAMENTAS = {
   },
 };
 
+/* Teto para classificar um .jrxml no inventario. `formatoDe` precisa do arquivo
+   INTEIRO (as bandas podem estar no fim), e o maior do acervo real tem 881 KB.
+   Acima disto a anotacao e omitida em vez de travar a montagem do prompt: sem
+   rotulo o modelo volta a adivinhar, com o prompt lento ele nao responde. */
+const MAX_BYTES_CLASSIFICAR = 2 * 1024 * 1024;
+
+/**
+ * Rotulo do tipo de um .jrxml, para o modelo NAO ter que adivinhar.
+ *
+ * ⚠️ Nasceu de falha medida em 2026-11-14. Perguntado que tipo de impressao era
+ * um arquivo COMPOSTO (2 subreports, detalhe de 106px), o modelo respondeu
+ * "ficha cadastral, pois empilha 48 rotulos no bloco detail". O raciocinio
+ * estava bem construido e a conclusao estava errada: ele le o XML pelo laco de
+ * leitura, que trunca, e os `<subreport>` ficam fora do pedaco que ele viu.
+ *
+ * Errar isso nao e detalhe de vocabulario. Composto classificado como ficha faz
+ * o gerador oficial produzir OUTRO documento e o subrelatorio do original
+ * desaparece sem aviso; e a regra 2 do padrao A2O existe justamente porque
+ * subrelatorio quebra a emissao (o sistema procura o .jasper na pasta da
+ * empresa que emite, nao na da A2O).
+ *
+ * O backend JA sabe a resposta: `formatoDe` e a mesma heuristica de banda que
+ * decide a recusa do montador. Deixar essa informacao no servidor e pedir ao
+ * modelo que a deduza do XML truncado era desperdicio de contexto e fonte de
+ * erro. Agora o inventario do prompt traz o veredito e os sinais que o
+ * sustentam, e os dois lados passam a usar a MESMA classificacao.
+ */
+async function rotuloDeFormato(abs) {
+  try {
+    const st = await fsp.stat(abs);
+    if (st.size > MAX_BYTES_CLASSIFICAR) return "";
+    const f = formatoDe(await fsp.readFile(abs, "utf8"));
+
+    const sinais = [];
+    if (f.subreports) sinais.push(`${f.subreports} subreport`);
+    if (f.componentes) sinais.push(`${f.componentes} componente aninhado`);
+    if (f.imagens) sinais.push(`${f.imagens} imagem`);
+    sinais.push(f.alturaCabecalho ? `cabecalho de coluna ${f.alturaCabecalho}px` : "sem cabecalho de coluna");
+    sinais.push(`detalhe ${f.alturaDetalhe}px`);
+
+    /* ⚠️ O rotulo diz QUAL ferramenta serve, nao apenas qual recusa, e a
+       diferenca foi medida em 2026-11-14. Com "gerar_relatorio_a2o RECUSA este
+       formato", o modelo acertou a classificacao de um COMPOSTO e concluiu que
+       "a ferramenta apropriada e gerar_ficha_a2o" nas quatro tentativas. Dizer
+       o que nao serve deixa o modelo escolher a outra ferramenta que existe,
+       mesmo quando ela tambem nao serve.
+
+       Composto nao tem caminho automatico: o gerador oficial de ficha produz a
+       ficha do padrao, que e OUTRO documento, e os subrelatorios do original
+       nao sao reproduzidos. Oferecer `gerar_ficha_a2o` ali entrega um arquivo
+       plausivel no lugar do que foi pedido. */
+    const ferramenta = {
+      listagem: "gerar_relatorio_a2o atende este arquivo",
+      ficha: "NAO use gerar_relatorio_a2o; a ficha do padrao sai por gerar_ficha_a2o",
+      composto:
+        "NENHUMA ferramenta cobre este formato. gerar_relatorio_a2o recusa, e gerar_ficha_a2o " +
+        "tambem NAO serve: ela gera a ficha oficial do padrao, que e outro documento, e os " +
+        "subrelatorios deste arquivo nao seriam reproduzidos. Converter exige gerador novo em " +
+        "agents/, que e trabalho de desenvolvimento. Diga isso ao usuario em vez de gerar algo",
+    }[f.tipo];
+
+    return `  [${f.tipo.toUpperCase()}: ${sinais.join(", ")} — ${ferramenta}]`;
+  } catch (_) {
+    return ""; // classificacao e extra: falha aqui nao pode derrubar o prompt
+  }
+}
+
 /**
  * Arvore resumida do espaco de arquivos, para injetar no system prompt.
  *
@@ -1516,6 +1599,9 @@ const FERRAMENTAS = {
  * "notas/teste-x.md", porque foi o padrao que ele mesmo usou ao criar antes.
  * A sandbox recusa o caminho errado, mas o usuario so ve a acao falhar. Ver a
  * lista real resolve na origem.
+ *
+ * Cada `.jrxml` vem com o tipo anotado por `rotuloDeFormato`. Ver o comentario
+ * de lá: o tipo nao esta declarado no arquivo e o modelo errava ao deduzi-lo.
  */
 async function arvoreResumida(maxItens = 60) {
   garantirRaiz();
@@ -1536,6 +1622,8 @@ async function arvoreResumida(maxItens = 60) {
       if (e.isDirectory()) {
         linhas.push(`${rel}/`);
         await andar(path.join(dir, e.name), rel, profundidade + 1);
+      } else if (e.name.toLowerCase().endsWith(".jrxml")) {
+        linhas.push(`${rel}${await rotuloDeFormato(path.join(dir, e.name))}`);
       } else {
         linhas.push(rel);
       }
@@ -1584,13 +1672,22 @@ function ehDestrutiva(nome) {
  * lugar, e indice desatualizado e menos grave que acao reportada como erro
  * depois de ter dado certo.
  */
-async function executarFerramenta(nome, args = {}) {
+/**
+ * ⚠️ `origem` e o TERCEIRO parametro, e a posicao e o que garante a seguranca:
+ * o modelo controla o conteudo de `args` (JSON que ele monta), nunca a posicao
+ * dos parametros desta funcao. Uma flag dentro de `args` seria burlavel.
+ *
+ * Default "modelo", porque e o chamador normal: as acoes propostas no chat.
+ * Só a rota de upload passa "usuario", onde o arquivo e o nome foram escolhidos
+ * pela pessoa e o clique e o proprio envio.
+ */
+async function executarFerramenta(nome, args = {}, origem = "modelo") {
   if (!existeFerramenta(nome)) {
     throw new ErroArquivo(`Ferramenta desconhecida: ${nome}`, "FERRAMENTA_DESCONHECIDA");
   }
 
   const ferramenta = FERRAMENTAS[nome];
-  const resultado = await ferramenta.executar(args);
+  const resultado = await ferramenta.executar(args, origem);
 
   if (ferramenta.escreve) {
     try {

@@ -660,12 +660,20 @@ api.post("/arquivos/upload", chatRateLimiter, async (req, res) => {
     /* ⚠️ `padraoA2O: false`: o arquivo que sobe e justamente o que esta FORA do
        padrao, e e o que vai ser migrado. Exigir o padrao aqui recusava 81% dos
        .jrxml reais da empresa e bloqueava o fluxo inteiro. A estrutura (XML bem
-       formado) continua obrigatoria. */
-    const resultado = await arquivos.executarFerramenta(ferramenta, {
-      caminho: nome.trim(),
-      conteudo,
-      padraoA2O: false,
-    });
+       formado) continua obrigatoria.
+
+       ⚠️ O terceiro argumento, "usuario", NAO e opcional e nao e cosmetico. A
+       guarda que proibe o MODELO de escrever .jrxml a mao mora no
+       `criarArquivo`, e esta rota grava pela mesma funcao: sem distinguir a
+       origem, o upload de .jrxml foi recusado em producao em 14/11/2026, que e
+       o ponto de entrada do fluxo inteiro do montador ("subi o arquivo e pedi a
+       versao nova"). Aqui o arquivo e o nome foram escolhidos pela pessoa e o
+       clique e o proprio envio. */
+    const resultado = await arquivos.executarFerramenta(
+      ferramenta,
+      { caminho: nome.trim(), conteudo, padraoA2O: false },
+      "usuario"
+    );
     console.log(`[upload] ${resultado.caminho} (${resultado.bytes ?? "?"} bytes)`);
     return res.json({ ok: true, ...resultado });
   } catch (err) {
