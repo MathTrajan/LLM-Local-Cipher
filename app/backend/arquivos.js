@@ -307,9 +307,49 @@ async function lerArquivo({ caminho } = {}) {
      expressoes por secao) e a lista do que corrigir ao migrar, em ~1.400 tokens
      para um arquivo de 54 KB: 92% menos. O layout antigo NAO vem de proposito,
      porque o objetivo e refazer no padrao A2O. */
-  const ehJrxmlGrande =
-    path.extname(alvo).toLowerCase() === ".jrxml" && conteudo.length > MAX_CHARS_LEITURA;
-  if (ehJrxmlGrande) {
+  const ehJrxml = path.extname(alvo).toLowerCase() === ".jrxml";
+
+  /* ⚠️ O veredito de formato acompanha a LEITURA, e nao apenas o inventario do
+     prompt, e a diferenca e de POSICAO. Medido em 2026-11-16: com o rotulo so
+     no inventario (que entra antes do perfil e das licoes, na parte mais fraca
+     do prompt), o modelo acertava "COMPOSTO" em 2 de 4 tentativas e parava de
+     citar o sinal que decide. O retorno da ferramenta entra DEPOIS da pergunta,
+     pelo laco de leitura, que e a posicao de maior peso — a mesma medicao de
+     25/09 que mandou o perfil para o fim do prompt.
+
+     Calculado sobre o arquivo INTEIRO, antes de qualquer truncamento ou resumo:
+     e exatamente isso que o modelo nao consegue fazer sozinho, porque um
+     `<subreport>` no fim do arquivo fica fora do pedaco que ele le. */
+  const formato = ehJrxml ? formatoDe(conteudo) : null;
+  const vereditoDeFormato = formato
+    ? `Formato deste arquivo, calculado pelo sistema sobre o XML completo: ` +
+      `${formato.tipo.toUpperCase()}. Sinais: ${formato.subreports} subreport, ` +
+      `${formato.componentes} componente aninhado, ${formato.imagens} imagem, ` +
+      `${formato.alturaCabecalho ? `cabecalho de coluna ${formato.alturaCabecalho}px` : "sem cabecalho de coluna"}, ` +
+      `detalhe ${formato.alturaDetalhe}px. ` +
+      /* ⚠️ Para COMPOSTO a PROIBICAO vem primeiro, antes da explicacao, e a
+         ordem foi medida em 16/11/2026. Com a justificativa na frente e a
+         instrucao no fim do paragrafo, o modelo usava a classificacao correta
+         ("COMPOSTO, conforme identificado pelo sistema") e terminava a resposta
+         recomendando `gerar_ficha_a2o` de qualquer forma, em 4 de 4 tentativas.
+         Ele le o bloco inteiro e aplica o comeco. */
+      (formato.tipo === "composto"
+        ? `NAO recomende ferramenta nenhuma para este arquivo, e nao chame nenhuma. ` +
+          `Nem gerar_relatorio_a2o, nem gerar_ficha_a2o, nem _ficha.py. A resposta certa e ` +
+          `dizer que nao ha caminho automatico e que converter exige um gerador novo em agents/, ` +
+          `que e trabalho de desenvolvimento. ` +
+          `Motivo: subrelatorio ou lista aninhada decide o formato sozinho, independente do resto, ` +
+          `entao isto nao e ficha; e o gerador de ficha produz a ficha oficial do padrao, que e ` +
+          `outro documento, sem reproduzir os subrelatorios daqui. ` +
+          `Oferecer uma ferramenta que nao serve entrega um arquivo plausivel no lugar do pedido.`
+        : formato.tipo === "ficha"
+          ? `gerar_relatorio_a2o recusa este formato; a ficha do padrao sai por gerar_ficha_a2o.`
+          : `gerar_relatorio_a2o atende este arquivo.`) +
+      ` Se o usuario perguntar o tipo, responda por este veredito e cite os sinais acima; ` +
+      `nao reclassifique pelo XML, que voce esta vendo em parte.`
+    : null;
+
+  if (ehJrxml && conteudo.length > MAX_CHARS_LEITURA) {
     return {
       caminho: relativo(alvo),
       /* O caminho vai junto porque o resumo monta a instrucao de `herdarDe` com
@@ -318,10 +358,11 @@ async function lerArquivo({ caminho } = {}) {
       conteudo: jrxml.resumir(conteudo, { caminho: relativo(alvo) }),
       resumido: true,
       truncado: false,
+      formato: formato.tipo,
       aviso:
         `Arquivo de ${Math.round(conteudo.length / 1024)} KB, grande demais para o contexto. ` +
         `Acima esta a ESPECIFICACAO extraida (contrato, secoes e o que fazer), nao o XML. ` +
-        `Siga a secao "O que fazer" do resumo.`,
+        `Siga a secao "O que fazer" do resumo. ${vereditoDeFormato}`,
     };
   }
 
@@ -330,6 +371,7 @@ async function lerArquivo({ caminho } = {}) {
     caminho: relativo(alvo),
     conteudo: truncado ? conteudo.slice(0, MAX_CHARS_LEITURA) : conteudo,
     truncado,
+    ...(formato ? { formato: formato.tipo, aviso: vereditoDeFormato } : {}),
   };
 }
 

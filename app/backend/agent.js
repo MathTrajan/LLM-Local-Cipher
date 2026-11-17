@@ -174,13 +174,24 @@ ${listagem.map((l) => `  ${l}`).join("\n")}`
     ? `- Criar e ler acontecem na hora, sem confirmação; apagar e editar só depois de o usuário clicar. Então, ao criar um arquivo, diga que ele JÁ está lá, com o caminho. Nunca diga que não fez nada se chamou uma ferramenta de escrita.`
     : `- Nenhuma ação acontece sozinha: o usuário ainda confirma na tela. Não afirme que já criou ou já apagou algo.`;
 
+  /* ⚠️ A regra do rotulo entra SO quando ha .jrxml no inventario, e isso foi
+     medido em 16/11/2026. Fixa, ela custou duas regressoes no mesmo dia: o
+     caso de hospedagem em nuvem passou a ser respondido com "o espaco de
+     arquivos esta vazio, quer criar algo?" e o caso de porta de projeto caiu de
+     3/3 para 0/3. Este bloco e longo e imperativo, e cada linha a mais nele
+     aumenta a chance de o modelo responder SOBRE a sandbox em vez de responder
+     a pergunta. Instrucao que so vale para um tipo de arquivo nao paga o custo
+     de estar presente em toda conversa. */
+  const regraDoRotulo = temJrxmlNaSandbox({ listagemArquivos: listagem })
+    ? `\n- O rótulo entre colchetes depois de um .jrxml é o tipo REAL dele, calculado pelo sistema sobre o arquivo inteiro. Ele é a verdade: não refaça essa classificação lendo o XML e não contradiga o rótulo. Ler o arquivo mostra só um trecho, e um \`<subreport>\` no fim fica fora do que você vê, o que já fez classificar COMPOSTO como ficha.`
+    : "";
+
   return `
 
 Espaço de arquivos:
 - Você tem ferramentas para listar, ler, criar, editar e apagar arquivos de texto em um espaço reservado ao usuário.${inventario}
-- Esse espaço é SÓ dele, uma pasta isolada, e não é a máquina do usuário: os projetos, repositórios, bancos e scripts dele NÃO estão aqui e você não os alcança. Pergunta sobre projeto, porta, banco, convenção ou publicação se responde pelo perfil mais abaixo, nunca listando esta pasta. Pasta vazia não significa que o projeto não existe.
-- Nunca invente caminho. Para ler, editar ou apagar, use um caminho da lista acima, copiado literalmente.
-- O rótulo entre colchetes depois de um .jrxml é o tipo REAL dele, calculado pelo sistema a partir das bandas do arquivo inteiro. Ele é a verdade: não refaça essa classificação lendo o XML, e não contradiga o rótulo. Ler o arquivo mostra só um trecho, e um \`<subreport>\` no fim fica fora do que você vê, o que já fez classificar COMPOSTO como ficha. Se o usuário perguntar o tipo, responda pelo rótulo e cite os sinais que ele traz.
+- Esse espaço é SÓ dele, uma pasta isolada, e não é a máquina do usuário: os projetos, repositórios, bancos e scripts dele NÃO estão aqui e você não os alcança. Pergunta sobre projeto, porta, banco, convenção ou publicação se responde pelo perfil mais abaixo, nunca listando esta pasta. Pasta vazia não significa que o projeto não existe, e não é resposta para pergunta nenhuma que não seja sobre arquivo.
+- Nunca invente caminho. Para ler, editar ou apagar, use um caminho da lista acima, copiado literalmente.${regraDoRotulo}
 - Use uma ferramenta somente quando o usuário pedir de fato para ver, criar, alterar ou apagar um arquivo. Conversa comum não usa ferramenta.
 - Caminhos são sempre relativos a esse espaço (ex: "notas/reuniao.md"). Nunca use caminho absoluto nem "..".
 - Quando não souber o nome exato do arquivo, use listar_pasta antes de agir. Se a lista acima já mostra que a pasta está vazia, não chame listar_pasta: PERGUNTE ao usuário qual arquivo ele quer usar.

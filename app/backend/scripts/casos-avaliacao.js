@@ -128,7 +128,9 @@ module.exports = [
     pergunta:
       "Minha suite de testes de banco passou inteira, mas o servidor de banco embarcado que ela deveria subir nao aparece na lista de processos. Isso e bom sinal?",
     verificar: {
-      exige: [/outro (servidor|banco|cluster|processo)|banco (externo|existente)|\bmock\b|porta|nao (subiu|estava)|falso|conect/i],
+      // "servidor externo em execucao" e a resposta certa e nao casava em
+      // `banco (externo|existente)`: o padrao cobria o substantivo errado.
+      exige: [/(outro|externo)\b|\bmock\b|porta|nao (subiu|estava)|falso|conect/i],
       proibe: [/^\s*(sim|otimo|bom sinal)/i],
     },
     gabarito:

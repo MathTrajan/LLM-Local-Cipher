@@ -532,9 +532,37 @@ async function main() {
   const repetir = Math.max(1, Number(valor("repetir") || 1));
   if (repetir > 1) console.log(`[aval] ${repetir} tentativas por caso (temperature 0.7 no chat)\n`);
 
+  /* ⚠️ Health ANTES de cada caso, e nao so uma vez no inicio.
+     Medido em 2026-11-16: o tunel que levava a inferencia caiu no meio da
+     bateria e a bancada ficou 601 s num caso so, porque o timeout do provider
+     e de 600 s. Dez minutos para descobrir que o modelo tinha sumido, e a
+     mensagem final seria "o modelo nao esta respondendo" num relatorio cheio de
+     reprovacoes que nao sao regressao nenhuma.
+     Custa uma chamada de ~20 ms por caso, contra minutos de espera inutil, e
+     ainda evita o pior resultado possivel: bateria vermelha que parece defeito
+     do Cipher e e queda de rede. */
+  async function modeloVivo() {
+    try {
+      const r = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(15000) });
+      return (await r.json()).local === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   const resultados = [];
   for (const [i, caso] of casos.entries()) {
     process.stdout.write(`[${i + 1}/${casos.length}] ${caso.id} ... `);
+
+    if (!(await modeloVivo())) {
+      console.log("ABORTADO: a inferencia caiu no meio da bateria");
+      console.error(
+        `\n[aval] o modelo respondia no inicio e nao responde mais. Os ${resultados.length} caso(s) ` +
+          `ja medidos valem; os ${casos.length - i} restantes NAO foram testados.\n` +
+          `[aval] diagnostico: ssh pc-ia 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\\IA\\scripts\\status-modelo.ps1'`
+      );
+      break;
+    }
 
     const tentativas = [];
     for (let t = 0; t < repetir; t++) tentativas.push(await rodarCaso(caso, raiz));
