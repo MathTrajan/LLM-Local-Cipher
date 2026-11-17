@@ -359,7 +359,23 @@ async function rodarCaso(caso, raiz) {
     });
     dados = await resp.json();
     if (!resp.ok) {
-      return { caso: caso.id, grupo: caso.grupo, ms: Date.now() - t0, falhas: [`HTTP ${resp.status}: ${dados.error || ""}`], texto: "", acoes: [] };
+      /* ⚠️ 503 do provedor NAO e reprovacao do Cipher, e confundir os dois
+         envenena a medida. Medido em 16/11/2026: a inferencia chega por tunel
+         e o health tem teto de 6 s, que uma rota com dois saltos estoura. Duas
+         tentativas de 66 voltaram 503 com o modelo de pe, e a bateria reportou
+         19/22 em vez de 21/22. Reprovacao por infraestrutura vira "regressao"
+         no relatorio e manda consertar o que nao esta quebrado.
+         `inconclusiva` sai da conta: nao conta como acerto nem como erro. */
+      const indisponivel = resp.status === 503 || dados.code === "AGENT_UNAVAILABLE";
+      return {
+        caso: caso.id,
+        grupo: caso.grupo,
+        ms: Date.now() - t0,
+        falhas: indisponivel ? [] : [`HTTP ${resp.status}: ${dados.error || ""}`],
+        inconclusiva: indisponivel ? `HTTP ${resp.status}: ${dados.error || ""}` : null,
+        texto: "",
+        acoes: [],
+      };
     }
   } catch (erro) {
     return { caso: caso.id, grupo: caso.grupo, ms: Date.now() - t0, falhas: [`requisicao falhou: ${erro.message}`], texto: "", acoes: [] };
@@ -567,18 +583,30 @@ async function main() {
     const tentativas = [];
     for (let t = 0; t < repetir; t++) tentativas.push(await rodarCaso(caso, raiz));
 
-    const ruins = tentativas.filter((x) => x.falhas.length);
-    const r = { ...(ruins[0] || tentativas[0]), pergunta: caso.pergunta };
-    r.tentativas = repetir;
-    r.acertos = repetir - ruins.length;
-    r.ms = Math.round(tentativas.reduce((s, x) => s + x.ms, 0) / repetir);
+    /* Tentativa inconclusiva (modelo indisponivel) sai do denominador. Um caso
+       cujas TRES tentativas foram inconclusivas nao foi medido, e dizer que ele
+       passou seria pior que dizer que falhou. */
+    const validas = tentativas.filter((x) => !x.inconclusiva);
+    const ruins = validas.filter((x) => x.falhas.length);
+    const vagas = tentativas.length - validas.length;
+
+    const r = { ...(ruins[0] || validas[0] || tentativas[0]), pergunta: caso.pergunta };
+    r.tentativas = validas.length;
+    r.acertos = validas.length - ruins.length;
+    r.inconclusivas = vagas;
+    r.naoMedido = validas.length === 0;
+    r.ms = Math.round(tentativas.reduce((s, x) => s + x.ms, 0) / tentativas.length);
+    if (r.naoMedido) r.falhas = [`nao medido: ${vagas} tentativa(s) com o modelo indisponivel`];
     resultados.push(r);
 
-    const placar = repetir > 1 ? ` [${r.acertos}/${repetir}]` : "";
+    const placar = validas.length ? ` [${r.acertos}/${validas.length}]` : "";
+    const nota = vagas ? ` (${vagas} inconclusiva${vagas > 1 ? "s" : ""})` : "";
     console.log(
-      ruins.length
-        ? `REPROVOU${placar} (${r.ms} ms)\n    ${r.falhas.join("\n    ")}`
-        : `ok${placar} (${r.ms} ms)`
+      r.naoMedido
+        ? `NAO MEDIDO${nota} (${r.ms} ms)`
+        : ruins.length
+          ? `REPROVOU${placar}${nota} (${r.ms} ms)\n    ${r.falhas.join("\n    ")}`
+          : `ok${placar}${nota} (${r.ms} ms)`
     );
   }
 
