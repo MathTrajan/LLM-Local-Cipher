@@ -714,20 +714,45 @@ async function resolverConversa(chamar, messages, { forcar = false, rotulo = "",
      do cliente em 2026-11-03 terminou sem arquivo.
      Depois da leitura tambem e o melhor momento: o modelo ja tem o contrato na
      mao, em vez de ser obrigado a chamar a ferramenta no escuro. */
-  if (forcar && !(result.toolCalls || []).length) {
-    console.log(`[Cipher] pedido de geracao respondido em texto${rotulo}: repetindo com ferramenta obrigatoria`);
+  /* ⚠️ Duas condicoes, e a segunda custou um teste do usuario em producao em
+     2026-12-17. A guarda era so "nao chamou ferramenta nenhuma", entao
+     ferramenta ERRADA passava direto: com `relcustoveiculo_21.jrxml` (ficha) o
+     log registrou `forco ficha_a2o_de_arquivo` e logo abaixo
+     `gerar_relatorio_a2o falhou ... e uma FICHA`, com 400 na cara do usuario
+     depois de ele clicar em Executar. O forcamento sabia a ferramenta certa e
+     nao fez nada, porque havia UMA chamada — a errada.
+
+     So conta como erro a chamada de ESCRITA divergente. Leitura ja passou pelo
+     laco acima, e uma leitura extra aqui nao e desobediencia. */
+  const alvoForcado = typeof forcar === "string" ? forcar : forcar ? "gerar_relatorio_a2o" : null;
+  const escritasPedidas = (result.toolCalls || []).filter((tc) => arquivos.escreveNoDisco(tc.nome));
+  const chamouErrada =
+    alvoForcado && escritasPedidas.length > 0 &&
+    !escritasPedidas.some((tc) => tc.nome === alvoForcado);
+
+  if (alvoForcado && (!(result.toolCalls || []).length || chamouErrada)) {
+    const motivo = chamouErrada
+      ? `chamou ${escritasPedidas.map((t) => t.nome).join(", ")} em vez de ${alvoForcado}`
+      : "respondido em texto";
+    console.log(`[Cipher] pedido de geracao ${motivo}${rotulo}: repetindo com ferramenta obrigatoria`);
     messages.push({ role: "assistant", content: result.text || "" });
-    /* `forcar` carrega o NOME da ferramenta (ver `devoForcarGeracao`). Mandar
-       sempre o montador de tabela aqui era o defeito: para ficha ele recusa, e
-       o modelo repassava a recusa falando em colunas. */
-    const alvo = typeof forcar === "string" ? forcar : "gerar_relatorio_a2o";
+    const alvo = alvoForcado;
     messages.push({
       role: "user",
-      content: alvo === "ficha_a2o_de_arquivo"
-        ? "Nao responda em texto. Chame a ferramenta ficha_a2o_de_arquivo agora, " +
-          "com origem apontando para o .jrxml que voce leu e um nome de saida DIFERENTE do original."
-        : "Nao responda em texto. Chame a ferramenta gerar_relatorio_a2o agora, " +
-          "com herdarDe apontando para o .jrxml que voce leu e um nome de saida DIFERENTE do original.",
+      /* ⚠️ O motivo entra no texto. Dizer "nao responda em texto" para quem
+         ACABOU de chamar a ferramenta errada e instrucao que nao bate com o que
+         aconteceu, e o modelo tende a repetir o erro por nao achar o que
+         corrigir. */
+      content:
+        (chamouErrada
+          ? `A ferramenta ${escritasPedidas.map((t) => t.nome).join(", ")} nao serve para este ` +
+            `arquivo e seria recusada. `
+          : "Nao responda em texto. ") +
+        (alvo === "ficha_a2o_de_arquivo"
+          ? "Chame a ferramenta ficha_a2o_de_arquivo agora, com origem apontando para o " +
+            ".jrxml que voce leu e um nome de saida DIFERENTE do original."
+          : "Chame a ferramenta gerar_relatorio_a2o agora, com herdarDe apontando para o " +
+            ".jrxml que voce leu e um nome de saida DIFERENTE do original."),
     });
     /* ⚠️ Na retentativa vai SO a ferramenta alvo na lista, e isso nao e zelo:
        `tool_choice` por NOME e ignorado pelo llama.cpp b12242. Medido contra o

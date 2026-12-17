@@ -362,14 +362,23 @@ async function lerArquivo({ caminho } = {}) {
               `Nao diga que e "outro documento" nem que "nao e conversao": e o achatamento do ` +
               `que ele enviou, feito pelo gerador oficial. O que muda e que o conteudo das ` +
               `listas vem do padrao, nao copiado deste arquivo.`
-            : `NAO recomende ferramenta nenhuma para este arquivo, e nao chame nenhuma. ` +
-              `Nem gerar_relatorio_a2o, nem ficha_a2o_de_arquivo, nem gerar_ficha_a2o. A resposta certa e ` +
-              `dizer que nao ha caminho automatico e que converter exige um gerador novo em agents/, ` +
-              `que e trabalho de desenvolvimento. ` +
-              `Motivo: subrelatorio ou lista aninhada decide o formato sozinho, independente do resto, ` +
-              `entao isto nao e ficha; e o gerador de ficha produz a ficha oficial do padrao, que e ` +
-              `outro documento, sem reproduzir os subrelatorios daqui. ` +
-              `Oferecer uma ferramenta que nao serve entrega um arquivo plausivel no lugar do pedido.`)
+            : /* ⚠️ Era "nao recomende ferramenta nenhuma". Mudou em 2026-12-17
+                 por decisao do usuario: sem modelo oficial, a Cipher tem de
+                 ajustar o relatorio do mesmo jeito. O que nao muda e a
+                 honestidade: os campos DENTRO dos subrelatorios sao
+                 desconhecidos (o .jrxml deles nao esta no repositorio e a
+                 colecao vem como java.util.List sem tipo), entao o corpo sai no
+                 padrao e a omissao vai DECLARADA, com o nome de cada colecao.
+                 Omissao declarada o usuario corrige; omissao silenciosa ele
+                 descobre no cliente. */
+              `Chame ficha_a2o_de_arquivo com origem ${caminho ? `"${caminho}"` : "este arquivo"}. ` +
+              `Ela leva o CORPO PRINCIPAL ao padrao A2O em arquivo unico. ` +
+              `AVISE na mesma resposta, antes de qualquer outra coisa, que os ` +
+              `${formato.subreports || formato.componentes} bloco(s) de subrelatorio NAO entram: ` +
+              `os campos de dentro deles nao estao neste arquivo nem no repositorio, e inventa-los ` +
+              `daria um .jrxml que abre e esta errado. O retorno da ferramenta traz a lista do que ` +
+              `ficou de fora em "omitido"; repita esses nomes ao usuario. ` +
+              `Nao chame gerar_relatorio_a2o: ele faz tabela e recusa isto.`)
         : formato.tipo === "ficha"
           ? `gerar_relatorio_a2o recusa este formato; a ficha do padrao sai por gerar_ficha_a2o.`
           : `gerar_relatorio_a2o atende este arquivo.`) +
@@ -861,11 +870,24 @@ function recusarSeNaoForListagem(formato, nomeArquivo) {
     ? "um relatorio COMPOSTO (tem subrelatorio ou lista aninhada)"
     : "uma FICHA (um registro por pagina, nao uma tabela)";
 
+  /* ⚠️ Esta mensagem mandava "use o _ficha.py", e em 2026-12-17 ela derrubou um
+     teste do usuario em producao: ele subiu `relcustoveiculo_21.jrxml` (ficha),
+     o modelo propos `gerar_relatorio_a2o`, ele clicou em Executar e levou 400
+     com a recomendacao de rodar script a mao. Para FICHA existe
+     `ficha_a2o_de_arquivo` desde hoje, e ela resolve o caso em uma chamada.
+     Mensagem de recusa tem de nomear a ferramenta que SERVE, senao o modelo
+     fica sem saida boa e o usuario fica sem arquivo. */
+  const saida = formato.tipo === "composto"
+    ? `Converter composto exige um gerador novo em agents/: o .jrxml dos subrelatorios nao ` +
+      `esta no repositorio e a colecao e declarada java.util.List sem tipo.`
+    : `Chame ficha_a2o_de_arquivo com origem "${nomeArquivo}": ela leva ESTA ficha ao padrao ` +
+      `A2O, copiando os parametros, os campos e as secoes do proprio arquivo.`;
+
   throw new ErroArquivo(
-    `"${nomeArquivo}" e ${comoE}: ${detalhe.join(", ")}. ` +
+    `NAO insista nesta ferramenta. "${nomeArquivo}" e ${comoE}: ${detalhe.join(", ")}. ` +
+      `${saida} ` +
       `Este montador so gera LISTAGEM (tabela com colunas, cabecalho e totais), ` +
       `e converter ficha em tabela produz um arquivo valido mas inutil. ` +
-      `Para este arquivo use o _ficha.py, que cobre ficha, imagem e layout aninhado. ` +
       `Se a intencao era mesmo uma listagem NOVA a partir dos campos dele, ` +
       `peca explicitamente "gere uma listagem nova usando os campos de ${nomeArquivo}".`,
     "FORMATO_NAO_SUPORTADO"
@@ -1267,23 +1289,37 @@ async function gerarFichaPadraoA2O(spec = {}) {
      decide o formato sozinho e esta ferramenta nao reproduz os subrelatorios.
      Entregar a parte de cima como se fosse o documento inteiro seria pior que
      recusar. A proibicao vem antes do motivo, medicao de 16/11. */
-  if (formato.tipo === "composto") {
-    const base = a2oOficial.baseDoArquivo(origem);
+  /* ⚠️ COMPOSTO deixou de ser recusa cega em 2026-12-17, por decisao do usuario:
+     "quando nao tiver um modelo, a Cipher precisa saber criar um ou ajustar o
+     relatorio do mesmo jeito".
+
+     O que NAO mudou e a razao da recusa antiga: os campos de DENTRO dos
+     subrelatorios sao desconhecidos. O `.jrxml` deles nao esta no repositorio
+     (so o `.jasper` compilado e referenciado) e a colecao vem declarada
+     `java.util.List` sem o tipo. Inventar aqueles campos entregaria um arquivo
+     que abre e esta errado, que e o pior resultado possivel aqui.
+
+     A saida e entregar o corpo principal no padrao e DECLARAR a omissao, com o
+     nome de cada colecao que ficou de fora. Omissao declarada o usuario corrige;
+     omissao silenciosa ele descobre no cliente.
+
+     Havendo base oficial, ela continua vindo primeiro: ali as listas existem de
+     verdade, entao o arquivo sai completo. `mesmoAssim` e a saida consciente. */
+  const baseOficial = a2oOficial.baseDoArquivo(origem);
+  if (formato.tipo === "composto" && baseOficial && spec.mesmoAssim !== true) {
     throw new ErroArquivo(
-      `NAO use esta ferramenta neste arquivo. "${origem}" tem ` +
-        `${formato.subreports} subreport(s) e ${formato.componentes} componente(s) aninhado(s), ` +
-        `que esta ferramenta nao reproduz: o que sairia seria so a parte de cima, ` +
-        `plausivel e incompleta.` +
-        (base
-          ? ` Use gerar_ficha_a2o com base "${base}": ela entrega ESTE mesmo documento em ` +
-            `arquivo unico, com os subrelatorios substituidos por lista interna (jr:list), ` +
-            `que e o achatamento que o padrao faz.`
-          : ` Converter isto exige um gerador novo em agents/, porque o .jrxml dos ` +
-            `subrelatorios nao esta no repositorio e a colecao e declarada como ` +
-            `java.util.List sem tipo: nao da para saber os campos deles sem inventar.`),
-      "FORMATO_COMPOSTO"
+      `"${origem}" e a base da ficha oficial "${baseOficial}", e aquela sai COMPLETA, com as ` +
+        `listas internas no lugar dos subrelatorios. Chame gerar_ficha_a2o com base ` +
+        `"${baseOficial}". Se o usuario pedir explicitamente so o corpo principal, sem os ` +
+        `subrelatorios, chame esta ferramenta de novo com mesmoAssim=true.`,
+      "USE_A_BASE_OFICIAL"
     );
   }
+
+  const omitidos = formato.tipo === "composto"
+    ? jrxml.subrelatoriosDe(xmlOrigem)
+        .map((s) => s.colecao || s.arquivo || `subrelatorio ${s.indice + 1}`)
+    : [];
   if (formato.tipo === "listagem") {
     throw new ErroArquivo(
       `"${origem}" e LISTAGEM (tabela com ${formato.alturaCabecalho}px de cabecalho de ` +
@@ -1348,6 +1384,19 @@ async function gerarFichaPadraoA2O(spec = {}) {
     origem,
     secoes: secoes.map((s) => ({ titulo: s.titulo, campos: s.itens.length })),
     campos: campos.length,
+    /* ⚠️ `omitido` e `aviso` existem para a omissao NAO sumir no caminho. O
+       front ja mostra `aviso` em destaque no card (ver `acao-aviso` no app.js),
+       entao e por ali que o usuario fica sabendo sem ler o JSON. */
+    ...(omitidos.length ? { omitido: omitidos } : {}),
+    ...(omitidos.length
+      ? {
+          aviso:
+            `Este arquivo tinha ${omitidos.length} subrelatorio(s) e eles NAO entraram: ` +
+            `${omitidos.join(", ")}. O corpo principal saiu no padrao A2O, mas essas listas ` +
+            `ficaram de fora porque o .jrxml delas nao esta no repositorio e a colecao e ` +
+            `declarada sem tipo. Confira antes de entregar ao cliente.`,
+        }
+      : {}),
     nota:
       "Ficha montada no padrao A2O a partir da origem, com o contrato copiado dela. " +
       "O teste real e emitir no servidor: nao afirme que passou.",
@@ -1495,6 +1544,13 @@ const FERRAMENTAS = {
               description:
                 "Nome do arquivo novo, terminando em .jrxml. Omitido, usa " +
                 "\"<nome-da-origem>-a2o.jrxml\". Nunca igual a origem.",
+            },
+            mesmoAssim: {
+              type: "boolean",
+              description:
+                "So quando o arquivo for a base de uma ficha OFICIAL e o usuario pedir " +
+                "explicitamente o corpo principal sem os subrelatorios. Normalmente a " +
+                "ficha oficial e melhor, porque sai completa.",
             },
             subtitulo: {
               type: "string",

@@ -506,6 +506,52 @@ const PEDIDOS_QUE_NAO_DEVEM_FORCAR = [
   }
 
   {
+    /* ⚠️ Ferramenta ERRADA tem de ser corrigida, nao so a ausencia dela. A
+       guarda era "nao chamou nada", e por isso um teste do usuario em producao
+       em 2026-12-17 levou 400: com `relcustoveiculo_21.jrxml` (ficha) o log
+       registrou `forco ficha_a2o_de_arquivo` e logo abaixo
+       `gerar_relatorio_a2o falhou ... e uma FICHA`. O forcamento sabia a
+       ferramenta certa e nao agiu, porque havia UMA chamada: a errada. */
+    const chamadas = [];
+    const respostas = [
+      { text: "", toolCalls: [{ id: "1", nome: "gerar_relatorio_a2o", argumentos: {} }] },
+      { text: "", toolCalls: [{ id: "2", nome: "ficha_a2o_de_arquivo", argumentos: {} }] },
+    ];
+    const chamar = async (msgs, extras) => {
+      chamadas.push({ extras, ultima: msgs[msgs.length - 1] });
+      return respostas[chamadas.length - 1];
+    };
+    const r = await agent.resolverConversa(chamar, [{ role: "user", content: "x" }], {
+      forcar: "ficha_a2o_de_arquivo",
+    });
+    checar("ferramenta ERRADA dispara a correcao", chamadas.length === 2, `chamadas: ${chamadas.length}`);
+    checar("a retentativa manda so a ferramenta alvo",
+      chamadas[1] && chamadas[1].extras.toolChoice === "required"
+        && (chamadas[1].extras.tools || []).length === 1
+        && chamadas[1].extras.tools[0].function.name === "ficha_a2o_de_arquivo",
+      JSON.stringify((chamadas[1] || {}).extras || {}).slice(0, 200));
+    checar("o texto da retentativa cita a ferramenta errada, nao 'responda em texto'",
+      /gerar_relatorio_a2o nao serve/.test(String(chamadas[1]?.ultima?.content || "")),
+      String(chamadas[1]?.ultima?.content || "").slice(0, 160));
+    checar("termina com a ferramenta certa",
+      (r.toolCalls || []).some((t) => t.nome === "ficha_a2o_de_arquivo"));
+  }
+
+  {
+    /* Caso simetrico: chamando a ferramenta CERTA, nada e repetido. Sem isto a
+       correcao acima poderia disparar sempre e dobrar a latencia. */
+    const chamadas = [];
+    const chamar = async (msgs, extras) => {
+      chamadas.push(extras);
+      return { text: "", toolCalls: [{ id: "1", nome: "ficha_a2o_de_arquivo", argumentos: {} }] };
+    };
+    await agent.resolverConversa(chamar, [{ role: "user", content: "x" }], {
+      forcar: "ficha_a2o_de_arquivo",
+    });
+    checar("ferramenta CERTA nao dispara retentativa", chamadas.length === 1, `chamadas: ${chamadas.length}`);
+  }
+
+  {
     /* ⚠️ Sem descartar o manual o pedido ESTOURA o contexto: medido em
        2026-11-03, 9.315 tokens contra os 8.192 do modelo, e a conversa morria
        dizendo que o modelo estava fora do ar. */
@@ -927,9 +973,16 @@ ${campos(10)}
 
     await fsp3.writeFile(path.join(dir, "cliente-qualquer.jrxml"), COMPOSTO, "utf8");
     const r2 = await arquivos.executarFerramenta("ler_arquivo", { caminho: "cliente-qualquer.jrxml" });
-    checar("composto SEM base oficial continua sem oferta",
-      !/gerar_ficha_a2o com base/.test(String(r2.aviso || ""))
-        && /gerador novo em agents/.test(String(r2.aviso || "")));
+    /* ⚠️ Este caso virou o contrario em 2026-12-17, por decisao do usuario:
+       "quando nao tiver um modelo, a Cipher precisa saber criar um ou ajustar o
+       relatorio do mesmo jeito". Antes cobrava "sem oferta"; agora cobra que
+       OFERECA a conversao do corpo principal E que avise da omissao dos subs.
+       O que nao pode voltar e oferecer uma base oficial que nao existe. */
+    const av2 = String(r2.aviso || "");
+    checar("composto SEM base oficial oferece converter o corpo principal",
+      /ficha_a2o_de_arquivo/.test(av2) && !/gerar_ficha_a2o com base/.test(av2), av2.slice(-240));
+    checar("e avisa que os subrelatorios NAO entram",
+      /NAO entram/.test(av2) && /omitido/.test(av2), av2.slice(-200));
 
     /* ⚠️ Limpa os dois COMPOSTO. A sandbox de teste PERSISTE entre execucoes, e
        deixar composto nela faz `devoForcarGeracao` desligar o forcamento na

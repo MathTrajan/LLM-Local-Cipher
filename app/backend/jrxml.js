@@ -310,6 +310,33 @@ function desescapar(txt) {
     .replace(/&amp;/g, "&");
 }
 
+/**
+ * Os subrelatorios de um .jrxml, com a COLECAO que cada um percorre.
+ *
+ * ⚠️ Serve para DECLARAR o que fica de fora, nao para reproduzir. O .jrxml dos
+ * subs nao esta no repositorio (so o `.jasper` compilado e referenciado) e a
+ * colecao e declarada `java.util.List` sem o tipo, entao os campos de dentro
+ * deles nao sao conhecidos. Medido em `pessoa_imprimir_3.jrxml` em 2026-12-17:
+ * dois subs, sobre `$F{pessoaBanco}` e `$F{pessoaTelefone}`.
+ *
+ * Saber o NOME da colecao e o suficiente para o usuario entender o que falta e
+ * pedir o bloco depois. Inventar os campos dela seria entregar um arquivo que
+ * abre e esta errado, que e pior que entregar incompleto e dizer.
+ */
+function subrelatoriosDe(conteudo) {
+  const xml = String(conteudo || "");
+  return [...xml.matchAll(/<subreport>[\s\S]*?<\/subreport>/g)].map((m, i) => {
+    const bloco = m[0];
+    const fonte = (bloco.match(/<dataSourceExpression>([\s\S]*?)<\/dataSourceExpression>/) || [])[1] || "";
+    const arquivo = (bloco.match(/<subreportExpression[^>]*>([\s\S]*?)<\/subreportExpression>/) || [])[1] || "";
+    const colecao = (limparExpr(fonte).match(/\$F\{([A-Za-z_]\w*)\}/) || [])[1] || null;
+    const nomeArquivo = (limparExpr(arquivo).match(/"([^"]*\.jasper)"/) || [])[1]
+      || (limparExpr(arquivo).match(/([\w.-]+\.jasper)/) || [])[1]
+      || null;
+    return { indice: i, colecao, arquivo: nomeArquivo };
+  });
+}
+
 /** Le x/y/width/height do `<reportElement>` de um elemento. */
 function geometria(bloco) {
   const m = bloco.match(/<reportElement[^>]*\bx="(-?\d+)"[^>]*\by="(-?\d+)"[^>]*\bwidth="(\d+)"[^>]*\bheight="(\d+)"/);
@@ -864,3 +891,4 @@ module.exports.resumir = resumir;
 module.exports.classificarLayout = classificarLayout;
 module.exports.paresDaFicha = paresDaFicha;
 module.exports.secoesDaFicha = secoesDaFicha;
+module.exports.subrelatoriosDe = subrelatoriosDe;
