@@ -268,7 +268,16 @@ function ferramentasPara(options = {}) {
    seguintes reaproveitam. Aceito: sem o manual, o modelo inventa nome de funcao
    e o script nao roda.
 */
-const CAMINHO_API_FICHA = path.join(__dirname, "data", "api-ficha-a2o.md");
+/* ⚠️ Saiu de `data/` em 2026-12-17, e a mudanca e de categoria, nao de gosto.
+   `data/` e pasta de ESTADO (indice do RAG, memoria de aprendizado), esta no
+   .gitignore e e excluida do rsync do deploy. Este manual e CONHECIMENTO, parte
+   do comportamento do app, e estava nos dois piores lugares ao mesmo tempo:
+   fora do versionamento e fora do deploy. Medido no mesmo dia: producao rodou
+   o modo relatorio SEM o manual por tempo indeterminado, porque `carregarManual`
+   engole a ausencia com `catch { return null }` e nada reclama. Eu so descobri
+   ao tentar commitar e o git recusar o arquivo por estar ignorado.
+   Em `conhecimento/` ele e versionado e o deploy leva junto. */
+const CAMINHO_API_FICHA = path.join(__dirname, "conhecimento", "api-ficha-a2o.md");
 
 /* ─── Vocabulario do dominio, escrito UMA vez ───
    ⚠️ Estas palavras estavam copiadas em tres listas de regex com variacoes
