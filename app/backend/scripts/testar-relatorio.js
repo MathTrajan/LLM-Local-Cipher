@@ -1047,6 +1047,47 @@ ${campos(10)}
     }
   }
 
+  /* ⚠️ Topbar OFICIAL em todo modelo gerado, com .py ou sem. Decisao do usuario
+     em 2026-12-17. O `AGENTS.md` da A2O proibe redesenhar o cabecalho, e o
+     oficial tem PNG de 24x (triangulo, listras, icones) que nao se reproduz em
+     retangulo e linha. O montador pede o cabecalho ao proprio `_ficha.py`; o
+     desenho vetorial daqui virou FALLBACK declarado. */
+  console.log("\nTopbar oficial em tudo que e gerado");
+  {
+    const a2o = require("../a2o-oficial");
+    const montador = require("../montador-a2o");
+    const base = {
+      nome: "x", titulo: "FICHA", subtitulo: "X",
+      campos: [{ nome: "a", classe: "java.lang.String" }],
+      secoes: [{ titulo: "Dados", itens: [{ rotulo: "A", campo: "a", classe: "java.lang.String" }] }],
+    };
+
+    const cab = await a2o.cabecalhoOficial({ titulo: "FICHA DE TESTE" });
+    if (!cab) {
+      console.log("  (pulado: repositorio da A2O ou venv ausente nesta maquina)");
+    } else {
+      checar("o cabecalho oficial traz PNG embutido",
+        cab.elementos.join("").includes("Base64.getDecoder"), `elementos: ${cab.elementos.length}`);
+      checar("e declara os parametros que exige",
+        cab.parametros.some((p) => p.nome === "LOGO_FILIAL" && p.classe === "java.io.InputStream"));
+
+      const comOficial = montador.montar({ ...base, cabecalhoPronto: cab });
+      checar("o montador usa o cabecalho oficial quando recebe",
+        comOficial.includes("Base64.getDecoder"));
+      checar("e declara LOGO_FILIAL mesmo sem ele no contrato",
+        /<parameter name="LOGO_FILIAL" class="java\.io\.InputStream"\/>/.test(comOficial));
+      checar("a saida com topbar oficial passa no validador", (() => {
+        try { jrxml.validar(comOficial, { padraoA2O: true }); return true; } catch (_) { return false; }
+      })());
+
+      const semOficial = montador.montar(base);
+      checar("sem o oficial, cai no equivalente vetorial (nao quebra)",
+        !semOficial.includes("Base64.getDecoder") && /<pageHeader>/.test(semOficial));
+      checar("parametro do topbar NAO entra no caminho vetorial",
+        !/<parameter name="LOGO_FILIAL"/.test(semOficial));
+    }
+  }
+
   console.log("\nQuem entrega arquivo para baixar");
   {
     for (const t of ["ficha_a2o_de_arquivo", "gerar_ficha_a2o", "gerar_relatorio_a2o",

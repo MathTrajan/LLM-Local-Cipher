@@ -302,6 +302,85 @@ function camposDaColecao(nomeColecao) {
   return campos.length ? { classe, arquivo: path.relative(RAIZ_A2O, arquivo), campos } : null;
 }
 
+/* Parametros que o cabecalho e o rodape do padrao exigem, com a classe LIDA do
+   `pessoa_imprimir_1.jrxml` oficial, nao presumida. `LOGO_FILIAL` e
+   `java.io.InputStream`, e declara-lo como String faz o Jasper falhar na
+   emissao com erro de cast, nao na validacao. */
+const PARAMETROS_DO_PADRAO = [
+  ["LOGO_FILIAL", "java.io.InputStream"],
+  ["RAZAOSOCIAL_FILIAL", "java.lang.String"],
+  ["ENDERECO_FILIAL", "java.lang.String"],
+  ["BAIRRO_FILIAL", "java.lang.String"],
+  ["CIDADE", "java.lang.String"],
+  ["CEP_FILIAL", "java.lang.String"],
+  ["CNPJ_FILIAL", "java.lang.String"],
+  ["INSCEST_FILIAL", "java.lang.String"],
+  ["FONE_FILIAL", "java.lang.String"],
+  ["FAX_FILIAL", "java.lang.String"],
+  ["DATAPESQUISA", "java.lang.String"],
+  ["HORAPESQUISA", "java.lang.String"],
+  ["NOME_USUARIO", "java.lang.String"],
+  ["FILTROS", "java.lang.String"],
+].map(([nome, classe]) => ({ nome, classe }));
+
+/* Cache do topbar. Mesma entrada da o mesmo PNG, e cada chamada custa ~0,4 s de
+   Python mais ~42 KB de base64. Sem cache, uma conversa com tres geracoes paga
+   tres vezes pelo mesmo cabecalho. */
+const cacheTopbar = new Map();
+
+/**
+ * O cabecalho PADRAO A2O, vindo do proprio `_ficha.py`.
+ *
+ * ⚠️ Isto existe porque o `AGENTS.md` da A2O proibe redesenhar o cabecalho, e
+ * com razao: o triangulo, as listras e os icones sao PNG de 24x gerados com
+ * Pillow, e a medida do texto sai da DejaVu. O montador em JS desenhava um
+ * cabecalho EQUIVALENTE (cor, fonte e espessura certas, aprovado pelo
+ * `_conferir_padrao.py`) que NAO era o topbar oficial. Decisao do usuario em
+ * 2026-12-17: todo modelo que a Cipher gerar, com `.py` ou sem, segue o padrao
+ * inclusive no topbar.
+ *
+ * Fonte unica: mexeu no `cabecalho_faixa_lateral`, muda nos dois caminhos no
+ * mesmo instante. Reimplementar em JS seria a terceira copia do padrao.
+ *
+ * Devolve `null` quando o ambiente nao esta pronto. Quem chama DECLARA isso em
+ * vez de fingir que o cabecalho e oficial.
+ */
+async function cabecalhoOficial({ titulo = "RELATORIO", numero = '""', linha3 = '""', largura = 555 } = {}) {
+  const chave = `${titulo}|${numero}|${linha3}|${largura}`;
+  if (cacheTopbar.has(chave)) return cacheTopbar.get(chave);
+
+  if (!disponivel()) return null;
+  const script = path.join(RAIZ_A2O, "agents", "_topbar_json.py");
+  if (!fs.existsSync(script)) return null;
+
+  const r = await executar(
+    PYTHON,
+    ["-I", script, `--titulo=${titulo}`, `--numero=${numero}`, `--linha3=${linha3}`, `--largura=${largura}`],
+    { cwd: RAIZ_A2O, timeout: 60000 }
+  );
+  if (!r.ok) {
+    console.warn(`[a2o] topbar oficial falhou: ${(r.stderr || "").trim().slice(-200)}`);
+    return null;
+  }
+
+  let dados;
+  try {
+    dados = JSON.parse(r.stdout.trim());
+  } catch (_) {
+    console.warn("[a2o] topbar oficial devolveu saida que nao e JSON");
+    return null;
+  }
+  if (!Array.isArray(dados.elementos) || !dados.elementos.length) return null;
+
+  const saida = {
+    elementos: dados.elementos,
+    altura: Number(dados.altura) || 68,
+    parametros: PARAMETROS_DO_PADRAO,
+  };
+  cacheTopbar.set(chave, saida);
+  return saida;
+}
+
 /** As bases disponiveis, para o modelo escolher sem adivinhar nome de arquivo. */
 function bases() {
   return Object.entries(GERADORES).map(([chave, g]) => ({
@@ -428,6 +507,8 @@ module.exports = {
   disponivel,
   baseDoArquivo,
   camposDaColecao,
+  cabecalhoOficial,
+  PARAMETROS_DO_PADRAO,
   bases,
   gerar,
   conferir,

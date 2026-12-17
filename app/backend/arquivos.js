@@ -1184,7 +1184,13 @@ async function gerarRelatorioA2O(spec = {}) {
   if (!saida.toLowerCase().endsWith(".jrxml")) {
     throw new ErroArquivo("A saida precisa terminar em .jrxml.", "EXTENSAO_NAO_PERMITIDA");
   }
-  const xml = montadorA2O.montar(spec);
+  /* ⚠️ Mesmo topbar oficial da ficha. A regra do usuario (2026-12-17) e "todos
+     os modelos que a Cipher gerar", entao a listagem nao e excecao. */
+  const cabecalhoPronto = await a2oOficial.cabecalhoOficial({
+    titulo: String(spec.titulo || "LISTAGEM").toUpperCase(),
+    largura: spec.paisagem === true ? 802 : 555,
+  });
+  const xml = montadorA2O.montar({ ...spec, cabecalhoPronto });
 
   /* Valida a propria saida antes de gravar. O montador e deterministico, mas a
      checagem custa milissegundos e transforma um bug futuro dele em erro na
@@ -1225,6 +1231,7 @@ async function gerarRelatorioA2O(spec = {}) {
     bytes: Buffer.byteLength(xml, "utf8"),
     colunas: spec.colunas.length,
     campos: (spec.campos || []).length,
+    topbar: cabecalhoPronto ? "oficial (_ficha.py)" : "equivalente, NAO oficial",
     ...(herdouPorPalpite
       ? { aviso: `O contrato foi herdado de "${herdouPorPalpite}", o .jrxml mais recente da pasta. Se nao era esse, peca de novo informando herdarDe.` }
       : {}),
@@ -1361,7 +1368,17 @@ async function gerarFichaPadraoA2O(spec = {}) {
   }
 
   const nomeBase = path.basename(saida).replace(/\.jrxml$/i, "");
+
+  /* ⚠️ O topbar vem do `_ficha.py`, nao do desenho em JS. Ver `cabecalhoOficial`.
+     `null` significa ambiente sem o repositorio da A2O: o arquivo ainda sai, com
+     o cabecalho equivalente, e o resultado DECLARA isso. */
+  const cabecalhoPronto = await a2oOficial.cabecalhoOficial({
+    titulo: String(spec.titulo || "FICHA").toUpperCase(),
+    largura: 555,
+  });
+
   const xml = montadorA2O.montar({
+    cabecalhoPronto,
     nome: nomeBase.replace(/\W/g, "_"),
     titulo: spec.titulo || "FICHA",
     subtitulo: spec.subtitulo || nomeBase.replace(/[-_]+/g, " "),
@@ -1415,6 +1432,15 @@ async function gerarFichaPadraoA2O(spec = {}) {
             `declarada sem tipo. Confira antes de entregar ao cliente.`,
         }
       : {}),
+    topbar: cabecalhoPronto ? "oficial (_ficha.py)" : "equivalente, NAO oficial",
+    ...(cabecalhoPronto
+      ? {}
+      : {
+          aviso:
+            "O cabecalho saiu no equivalente vetorial, nao no topbar oficial: o " +
+            "repositorio da A2O ou o venv nao estao disponiveis nesta maquina. Cor, fonte " +
+            "e espessura estao no padrao, mas o triangulo e as listras do topbar nao.",
+        }),
     nota:
       "Ficha montada no padrao A2O a partir da origem, com o contrato copiado dela. " +
       "O teste real e emitir no servidor: nao afirme que passou.",

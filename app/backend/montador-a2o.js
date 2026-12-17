@@ -655,7 +655,15 @@ function montar(spec = {}) {
     partes.push(subDataset(l.nome, l.campos));
   }
 
-  for (const p of spec.parametros || []) {
+  /* ⚠️ Os parametros que o cabecalho oficial exige entram MESMO que o contrato
+     da origem nao os declare. Sem `LOGO_FILIAL` e companhia o Jasper nao falha
+     na validacao: ele falha na EMISSAO, no servidor do cliente. Dedup por nome,
+     e o contrato da origem tem precedencia (a classe de la e a que o sistema
+     usa de verdade). */
+  const nomesDeclarados = new Set((spec.parametros || []).map((p) => p.nome));
+  const parametrosDoTopbar = (spec.cabecalhoPronto?.parametros || [])
+    .filter((p) => !nomesDeclarados.has(p.nome));
+  for (const p of [...(spec.parametros || []), ...parametrosDoTopbar]) {
     partes.push(`  <parameter name="${esc(p.nome)}" class="${esc(p.classe || "java.lang.String")}"/>`);
   }
   for (const f of spec.campos || []) {
@@ -681,7 +689,18 @@ function montar(spec = {}) {
     partes.push(`  </group>`);
   }
 
-  const cab = cabecalho(spec.titulo || "LISTAGEM", spec.subtitulo || spec.nome || "", w);
+  /* ⚠️ O cabecalho OFICIAL vem pronto quando o chamador conseguiu busca-lo no
+     `_ficha.py` (ver `cabecalhoOficial` no a2o-oficial.js). O `cabecalho()`
+     daqui e o equivalente vetorial, e so entra quando o oficial nao esta
+     disponivel — maquina sem o repositorio da A2O ou sem o venv.
+
+     Decisao do usuario em 2026-12-17: todo modelo que a Cipher gerar, com `.py`
+     ou sem, segue o padrao inclusive no topbar. O `AGENTS.md` da A2O proibe
+     redesenhar o cabecalho, e o oficial tem PNG de 24x que nao se reproduz em
+     retangulo e linha. Quem usa o equivalente DECLARA isso no resultado. */
+  const cab = spec.cabecalhoPronto && Array.isArray(spec.cabecalhoPronto.elementos)
+    ? { elementos: spec.cabecalhoPronto.elementos, altura: spec.cabecalhoPronto.altura || 68 }
+    : cabecalho(spec.titulo || "LISTAGEM", spec.subtitulo || spec.nome || "", w);
   partes.push(`  <pageHeader>\n    ${banda(cab.altura, cab.elementos)}\n  </pageHeader>`);
 
   /* ⚠️ FICHA nao tem columnHeader, e isso nao e detalhe de estilo: e o sinal que
