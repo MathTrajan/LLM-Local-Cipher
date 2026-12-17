@@ -20,6 +20,48 @@ aqui — recriar à mão seria inventar horário.
 
 <!-- AUTO:INSERIR-APOS — publicacoes bem-sucedidas sao gravadas logo abaixo desta linha; nao remova este marcador -->
 
+### 2026-12-17 15:32 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `a097aea` fix(bancada): 503 do provedor e inconclusivo, nao reprovacao
+  - `5ce698e` fix(a2o): o veredito de formato acompanha a leitura, e a proibicao vem antes do motivo
+  - `68c9b5a` fix(upload): a guarda de jrxml derrubou o upload do usuario em producao
+
+### 2026-12-17 15:28 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `a097aea` fix(bancada): 503 do provedor e inconclusivo, nao reprovacao
+  - `5ce698e` fix(a2o): o veredito de formato acompanha a leitura, e a proibicao vem antes do motivo
+  - `68c9b5a` fix(upload): a guarda de jrxml derrubou o upload do usuario em producao
+
+### 2026-12-17 15:23 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `a097aea` fix(bancada): 503 do provedor e inconclusivo, nao reprovacao
+  - `5ce698e` fix(a2o): o veredito de formato acompanha a leitura, e a proibicao vem antes do motivo
+  - `68c9b5a` fix(upload): a guarda de jrxml derrubou o upload do usuario em producao
+
+### 2026-12-17 15:17 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `a097aea` fix(bancada): 503 do provedor e inconclusivo, nao reprovacao
+  - `5ce698e` fix(a2o): o veredito de formato acompanha a leitura, e a proibicao vem antes do motivo
+  - `68c9b5a` fix(upload): a guarda de jrxml derrubou o upload do usuario em producao
+
+### 2026-12-17 15:03 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `a097aea` fix(bancada): 503 do provedor e inconclusivo, nao reprovacao
+  - `5ce698e` fix(a2o): o veredito de formato acompanha a leitura, e a proibicao vem antes do motivo
+  - `68c9b5a` fix(upload): a guarda de jrxml derrubou o upload do usuario em producao
+
+### 2026-12-17 14:58 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `a097aea` fix(bancada): 503 do provedor e inconclusivo, nao reprovacao
+  - `5ce698e` fix(a2o): o veredito de formato acompanha a leitura, e a proibicao vem antes do motivo
+  - `68c9b5a` fix(upload): a guarda de jrxml derrubou o upload do usuario em producao
+
 ### 2026-11-03 15:21 — Servidor Sentinel (Cipher v2.2.0)
 - Publicado pelo deploy-cipher.sh.
 - Commits recentes:
