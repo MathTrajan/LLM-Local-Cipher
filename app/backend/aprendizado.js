@@ -305,10 +305,32 @@ function contemSegredo(texto) {
  * seria o pior dos mundos, porque consumiria o teto justamente com a licao que
  * o modelo ja ignorou uma vez.
  */
+/**
+ * Corta em `MAX_CHARS_LINHA` sem partir palavra nem frase.
+ *
+ * ⚠️ Antes era `slice(0, 240)` seco, e o resultado medido em producao em
+ * 2026-12-17 foi uma licao que terminava em "para processar arquivos que sao" —
+ * cortada no meio da oracao. Isso nao e um log truncado: e uma REGRA injetada
+ * no fim do system prompt em toda requisicao, e regra pela metade manda o
+ * modelo completar a frase por conta propria.
+ *
+ * Preferencia: ultimo fim de frase dentro do teto; sem nenhum, ultimo espaco.
+ * Nao acrescenta reticencias, porque o arquivo e lido como instrucao, nao como
+ * citacao.
+ */
+function cortarNaFronteira(texto) {
+  if (texto.length <= MAX_CHARS_LINHA) return texto;
+  const corte = texto.slice(0, MAX_CHARS_LINHA);
+  const frase = Math.max(corte.lastIndexOf(". "), corte.lastIndexOf("; "));
+  if (frase >= 60) return corte.slice(0, frase + 1).trim();
+  const espaco = corte.lastIndexOf(" ");
+  return (espaco >= 60 ? corte.slice(0, espaco) : corte).trim();
+}
+
 function registrar({ nivel, texto, reincideDe = null }) {
   if (!CAMINHOS[nivel]) return { acao: "ignorada", motivo: "NIVEL_INVALIDO" };
 
-  const limpo = String(texto || "").replace(/\s+/g, " ").trim().slice(0, MAX_CHARS_LINHA);
+  const limpo = cortarNaFronteira(String(texto || "").replace(/\s+/g, " ").trim());
   if (limpo.length < 12) return { acao: "ignorada", motivo: "CURTA_DEMAIS" };
   if (contemSegredo(limpo)) return { acao: "ignorada", motivo: "PARECE_SEGREDO" };
 

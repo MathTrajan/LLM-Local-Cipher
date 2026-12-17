@@ -179,6 +179,25 @@ async function diagnostico() {
   return { pronto: faltando.length === 0, faltando, raiz: RAIZ_A2O, python: PYTHON };
 }
 
+/**
+ * Checagem SINCRONA e barata, so para decidir se as ferramentas A2O sao
+ * ANUNCIADAS ao modelo. Veredito de verdade continua sendo o `diagnostico()`.
+ *
+ * ⚠️ Nao reaproveita o `diagnostico()` de proposito: aquele e async porque roda
+ * `import PIL`, e `schemasDasFerramentas()` e sincrono, chamado a cada
+ * requisicao. Subir o venv por mensagem nao se paga; dois `existsSync` custam
+ * dois stat.
+ *
+ * O que esta checagem NAO pega (venv sem Pillow, DejaVu ausente) continua
+ * aparecendo na execucao, com a lista do `diagnostico`. O caso que ela pega e o
+ * que importava: em 2026-12-17 producao anunciava as duas ferramentas sem ter
+ * nem o repositorio nem o venv, entao o modelo propunha a acao e o clique
+ * falhava.
+ */
+function disponivel() {
+  return fs.existsSync(RAIZ_A2O) && fs.existsSync(PYTHON);
+}
+
 /** As bases disponiveis, para o modelo escolher sem adivinhar nome de arquivo. */
 function bases() {
   return Object.entries(GERADORES).map(([chave, g]) => ({
@@ -232,9 +251,25 @@ async function gerar(chave) {
     timeout: 180000,
   });
 
-  if (!r.ok || !fs.existsSync(temp)) {
+  /* ⚠️ `existsSync` nao basta: ele devolve `true` para DIRETORIO. Medido em
+     2026-12-17, o `_gerar_check_list.py` tratava `--saida` como pasta e criava
+     `<temp>/veiculo_imp_check_list_1.jrxml/` com o arquivo dentro. O gerador
+     imprimia "gerado:" e saia com codigo 0, a guarda passava, e so o
+     `readFile` abaixo quebrava — com `EISDIR`, que nao diz nada a quem le. Os
+     dois geradores foram consertados no repositorio da A2O no mesmo dia, mas a
+     checagem fica: um re-sync do repo sem a correcao traz o defeito de volta,
+     e aqui o sintoma precisa nomear a causa. */
+  const arquivoOk = fs.existsSync(temp) && fs.statSync(temp).isFile();
+  if (!r.ok || !arquivoOk) {
     const motivo = (r.stderr || r.stdout || "sem saida").trim().slice(-600);
-    throw new ErroA2O(`o gerador ${path.basename(g.script)} falhou: ${motivo}`, "GERADOR_FALHOU");
+    const pasta =
+      fs.existsSync(temp) && !fs.statSync(temp).isFile()
+        ? ` (o gerador criou uma PASTA em vez do arquivo: ele esta tratando --saida como diretorio)`
+        : "";
+    throw new ErroA2O(
+      `o gerador ${path.basename(g.script)} falhou${pasta}: ${motivo}`,
+      "GERADOR_FALHOU"
+    );
   }
 
   const xml = await fsp.readFile(temp, "utf8");
@@ -286,6 +321,7 @@ module.exports = {
   GERADORES,
   ErroA2O,
   diagnostico,
+  disponivel,
   bases,
   gerar,
   conferir,

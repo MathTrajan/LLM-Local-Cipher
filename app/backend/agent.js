@@ -470,28 +470,47 @@ async function devoForcarGeracao(mensagem, options) {
     : await temJrxmlNoDisco();
   if (!temJrxml) return false;
 
-  /* ⚠️ NAO forcar quando o original nao e listagem. Isto corrige uma
-     incoerencia que eu mesmo criei em 2026-11-03: o resumo de um relatorio
-     agregado manda "nao gere sem confirmar, pergunte ao usuario qual dos dois
-     ele quer", e o forcamento OBRIGA uma chamada de ferramenta na mesma
-     resposta. As duas regras se cancelam, e quem ganha e o forcamento: medido
-     com "inclua o campo tomador", o modelo gerou em vez de perguntar.
-     Mandar perguntar e obrigar a gerar nao podem valer juntos. Para ficha e
-     agregado o montador nao serve, entao forcar so produziria arquivo errado
-     mais rapido. */
+  /* ⚠️ O forcamento escolhe QUAL ferramenta, e isso nao era assim ate
+     2026-12-17: ele era booleano e a mensagem de forcamento cravava
+     `gerar_relatorio_a2o`, a de TABELA. Medido em producao no mesmo dia, com uma
+     ficha de 3 campos: `classificarLayout` devolveu `indefinido` (com 3 campos
+     ele nao tem sinal), a guarda de ficha nao pegou, o forcamento entrou e
+     obrigou a chamar o montador de tabela. Ele recusou a ficha, e o modelo
+     repassou a recusa ao usuario falando em colunas. Forcar a ferramenta errada
+     e pior que nao forcar.
+
+     ⚠️ Ficha deixou de ser "nao force". Ate hoje nao havia ferramenta de ficha
+     a partir de arquivo, entao forcar so produziria arquivo errado mais rapido;
+     com `ficha_a2o_de_arquivo` no lugar, o certo e forcar ELA.
+
+     Agregado continua sem forcamento, pelo motivo de 2026-11-03: o resumo dele
+     manda perguntar ao usuario qual dos dois relatorios ele quer, e obrigar a
+     gerar na mesma resposta cancela a pergunta. Composto tambem nao, porque
+     nenhuma ferramenta o reproduz.
+
+     O veredito vem do `formatoDe` do arquivos.js, o MESMO que as ferramentas
+     usam para aceitar ou recusar. Usar classificador diferente aqui e na
+     ferramenta e o que produziu a contradicao acima. */
   try {
     const origem = await arquivos.origemMaisRecente();
     if (origem) {
-      const { tipo } = jrxml.classificarLayout(origem.xml);
-      if (tipo === "agregado" || tipo === "ficha") {
-        console.log(`[a2o] origem "${origem.nome}" e ${tipo}: NAO forco a ferramenta, o modelo tem de perguntar`);
+      if (jrxml.classificarLayout(origem.xml).tipo === "agregado") {
+        console.log(`[a2o] origem "${origem.nome}" e agregado: NAO forco, o modelo tem de perguntar`);
         return false;
       }
+      const { tipo } = arquivos.formatoDe(origem.xml);
+      if (tipo === "composto") {
+        console.log(`[a2o] origem "${origem.nome}" e composto: NAO forco, nenhuma ferramenta reproduz`);
+        return false;
+      }
+      const ferramenta = tipo === "ficha" ? "ficha_a2o_de_arquivo" : "gerar_relatorio_a2o";
+      console.log(`[a2o] origem "${origem.nome}" e ${tipo}: forco ${ferramenta}`);
+      return ferramenta;
     }
   } catch (_) {
-    // Sem conseguir classificar, mantem o forcamento: e o comportamento antigo.
+    // Sem conseguir classificar, mantem o montador de tabela: comportamento antigo.
   }
-  return true;
+  return "gerar_relatorio_a2o";
 }
 
 /** Varre o disco so quando o inventario nao foi carregado no prompt. */
@@ -520,7 +539,15 @@ async function temJrxmlNoDisco() {
    guarda vive aqui e nao no prompt. */
 const AFIRMA_ARQUIVO_PRONTO = [
   /\b(aqui est[aá]|segue|segue em anexo)\b[\s\S]{0,40}\b(arquivo|relat[oó]rio|vers[aã]o|jrxml)\b/i,
-  /\b(arquivo|relat[oó]rio)\b[\s\S]{0,14}\b(gerado|criado|ajustado|pronto|salvo|anexado)\b/i,
+  /* ⚠️ "anexado" saiu desta lista em 2026-12-17, e era um falso positivo
+     medido em producao. O front acrescenta "(arquivo anexado: NOME)" a mensagem
+     do usuario, e o modelo responde "O arquivo anexado e um relatorio
+     composto..." — que e a resposta CERTA. O padrao casava "arquivo anexado",
+     a negacao da frase nao pegava (a negacao vem depois, em "nao uma ficha") e
+     o sistema desmentia a propria resposta correta, dizendo ao usuario que ela
+     "diz ter produzido um arquivo". Anexo e entrada do usuario, nunca saida do
+     Cipher; quem afirma ter anexado algo cai no padrao "segue em anexo" acima. */
+  /\b(arquivo|relat[oó]rio)\b[\s\S]{0,14}\b(gerado|criado|ajustado|pronto|salvo)\b/i,
   /\b(gerei|criei|preparei|montei|salvei|ajustei|produzi)\b/i,
   /\bpront[oa] para (baixar|download)\b/i,
   /\b(pode|voc[eê] pode)\s+(baixar|fazer o download)\b/i,
@@ -570,10 +597,17 @@ function avisoDeArquivoNaoGerado(result, { forcar = false } = {}) {
   const afirmou = texto.trim() ? afirmaTerGerado(texto) : false;
   if (!afirmou && !forcar) return null;
 
+  /* ⚠️ Este texto mandava rodar o `_ficha.py` a mao, e isso ficou ERRADO quando
+     `gerar_ficha_a2o` passou a existir: a ferramenta chama o mesmo `_ficha.py`,
+     pelo gerador oficial, sem o usuario sair do chat. Medido em 2026-12-17, o
+     conselho velho aparecia junto da resposta e reforcava no modelo exatamente
+     o comportamento que se quer tirar dele. Aviso de sistema tem de apontar o
+     que FUNCIONA, nao o que o usuario deveria fazer sozinho. */
   const comoPedirDeNovo =
     "\n\nPeça de novo dizendo o que a nova versão precisa ter (\"gere a listagem " +
-    "no padrão A2O com a coluna de tomador\"). Se o arquivo for ficha cadastral, " +
-    "o montador não serve e o caminho é o `_ficha.py`.";
+    "no padrão A2O com a coluna de tomador\"). Para ficha, cartão ou checklist, " +
+    "diga qual base oficial usar (pessoa, veiculo, controle_pneus, check_list, " +
+    "checklist_frota, requisicao, relcpr_parcela).";
 
   if (afirmou) {
     console.log("[Cipher] resposta afirma arquivo gerado sem chamada de ferramenta: avisando");
@@ -683,14 +717,37 @@ async function resolverConversa(chamar, messages, { forcar = false, rotulo = "",
   if (forcar && !(result.toolCalls || []).length) {
     console.log(`[Cipher] pedido de geracao respondido em texto${rotulo}: repetindo com ferramenta obrigatoria`);
     messages.push({ role: "assistant", content: result.text || "" });
+    /* `forcar` carrega o NOME da ferramenta (ver `devoForcarGeracao`). Mandar
+       sempre o montador de tabela aqui era o defeito: para ficha ele recusa, e
+       o modelo repassava a recusa falando em colunas. */
+    const alvo = typeof forcar === "string" ? forcar : "gerar_relatorio_a2o";
     messages.push({
       role: "user",
-      content:
-        "Nao responda em texto. Chame a ferramenta gerar_relatorio_a2o agora, " +
-        "com herdarDe apontando para o .jrxml que voce leu e um nome de saida DIFERENTE do original.",
+      content: alvo === "ficha_a2o_de_arquivo"
+        ? "Nao responda em texto. Chame a ferramenta ficha_a2o_de_arquivo agora, " +
+          "com origem apontando para o .jrxml que voce leu e um nome de saida DIFERENTE do original."
+        : "Nao responda em texto. Chame a ferramenta gerar_relatorio_a2o agora, " +
+          "com herdarDe apontando para o .jrxml que voce leu e um nome de saida DIFERENTE do original.",
     });
-    // Uma tentativa so: duas custariam 2 min no 3B.
-    result = await chamar(messages, { toolChoice: "required" });
+    /* ⚠️ Na retentativa vai SO a ferramenta alvo na lista, e isso nao e zelo:
+       `tool_choice` por NOME e ignorado pelo llama.cpp b12242. Medido contra o
+       proprio servidor em 2026-12-17: pedindo `tool_choice:{function:{name:
+       "beta"}}` com duas ferramentas na lista, ele respondeu `finish_reason:
+       tool_calls` chamando `alfa`, a que combinava com a pergunta. Ou seja, o
+       build trata nome como se fosse "required".
+
+       O efeito em producao era pior que inofensivo: com `required` e a lista
+       inteira, o modelo satisfazia a obrigacao chamando `ler_arquivo` DE NOVO,
+       escapava do forcamento e terminava em texto pedindo colunas ao usuario.
+       Com uma ferramenta so na lista, "required" nao tem como errar o alvo.
+
+       Uma tentativa so: duas custariam 2 min no 30B. */
+    const apenasAlvo = arquivos.schemasDasFerramentas()
+      .filter((s) => s.function?.name === alvo);
+    result = await chamar(messages, {
+      toolChoice: "required",
+      ...(apenasAlvo.length ? { tools: apenasAlvo } : {}),
+    });
   }
 
   const aviso = avisoDeArquivoNaoGerado(result, { forcar });
@@ -926,6 +983,14 @@ Responda SOMENTE um array JSON, sem markdown e sem explicação, no formato:
 
 REINCIDÊNCIA: se a lista de lições já registradas for mostrada e o erro desta troca for o MESMO erro de uma delas (mesmo que descrito com outras palavras), ponha o número dela em "reincideDe". Isso é mais importante que o texto: lição repetida não deve virar linha nova. Sem relação com nenhuma, use null.
 
+⚠️ REINCIDÊNCIA EXIGE QUE O ERRO TENHA ACONTECIDO NESTA TROCA. A lista de lições é contexto para você NUMERAR um erro, nunca motivo para encontrar um. Se o assistente agiu certo nesta troca, responda [] mesmo que a lista contenha uma lição parecida com o assunto. Não marque "reincideDe" só porque o tema bate.
+
+Não é erro, e portanto NÃO é lição:
+- O assistente chamou a ferramenta certa e a ação foi executada com sucesso.
+- O assistente recusou um pedido que fere o padrão, e explicou por quê.
+- O assistente pediu o arquivo ou a informação que faltava antes de agir.
+- O assistente classificou corretamente o tipo do arquivo.
+
 Se não houver nada durável para gravar, responda [].`;
 
 /**
@@ -951,12 +1016,21 @@ async function destilarAprendizado({ pergunta, resposta }) {
      nao a mesma, e esta roda com o chat ja respondido. */
   const existentes = aprendizado.listarLicoes();
   const lista = existentes.length
-    ? `\n\nLições já registradas (use o número em "reincideDe" se o erro desta troca for o mesmo):\n${existentes
+    ? `\n\n=== LIÇÕES JÁ REGISTRADAS (contexto, NÃO fazem parte da troca) ===\nUse o número em "reincideDe" SOMENTE se o erro desta troca for o mesmo de uma delas. Tema parecido não basta.\n${existentes
         .map((l) => `${l.n}. ${l.texto}${l.vezes > 1 ? ` [já repetido ${l.vezes}x]` : ""}`)
         .join("\n")}`
     : "";
 
-  const troca = `Usuário: ${pergunta}\n\nAssistente: ${resposta}${lista}`;
+  /* ⚠️ A lista de licoes entra DEPOIS de um separador, fora do bloco da troca.
+     Ate 2026-12-17 ela era concatenada direto no fim da resposta do assistente,
+     e o modelo lia as licoes antigas como se fossem parte do que ele acabou de
+     dizer. Medido em producao no mesmo dia: a mesma licao foi de 3x para 8x em
+     cinco conversas, marcada como reincidente ate nas tres que ACERTARAM
+     (inclusive a que gerou arquivo valido, aprovado pelo conferidor oficial).
+     Linha reincidente e a mais protegida do despejo, entao a regra errada virou
+     a mais dificil de sair, injetada em toda requisicao. */
+  const troca =
+    `=== TROCA A ANALISAR ===\nUsuário: ${pergunta}\n\nAssistente: ${resposta}\n=== FIM DA TROCA ===${lista}`;
 
   let bruto;
   try {

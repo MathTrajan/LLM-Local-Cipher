@@ -611,7 +611,20 @@ api.post("/arquivos/executar", chatRateLimiter, async (req, res) => {
   try {
     const resultado = await arquivos.executarFerramenta(proposta.ferramenta, proposta.args);
     console.log(`[arquivos] ${proposta.ferramenta} executado:`, resultado.caminho ?? "");
-    return res.json({ ok: true, ferramenta: proposta.ferramenta, resultado });
+    /* ⚠️ `produziuArquivo` existe para o front NAO manter uma lista de nomes de
+       ferramenta cravada a mao. Ate 2026-12-17 o botao de baixar dependia de
+       `["criar_arquivo","editar_arquivo","gerar_relatorio_a2o"]` no app.js, e o
+       resultado medido em producao foi que `gerar_ficha_a2o` NUNCA mostrou
+       botao: ela gravava o arquivo e o card dizia so "Feito.". Ferramenta nova
+       que escreve nasce esquecida nesse modelo. Quem sabe se a acao escreve e o
+       `escreveNoDisco`, que e a mesma fonte usada para decidir se o indice e
+       regerado. */
+    return res.json({
+      ok: true,
+      ferramenta: proposta.ferramenta,
+      produziuArquivo: arquivos.entregaArquivo(proposta.ferramenta),
+      resultado,
+    });
   } catch (err) {
     console.error(`[arquivos] ${proposta.ferramenta} falhou:`, err.message);
     const conhecido = err.name === "ErroArquivo";

@@ -1067,8 +1067,19 @@ function mostrarSaidaDaAcao(card, data) {
      tivesse acontecido, e o que baixaria era o original intacto. Medido em
      2026-11-03. Oferecer download do que ele ja tem nao ajuda e confunde o
      unico momento em que o botao significa algo. */
+  /* ⚠️ Quem decide e o SERVIDOR, por `produziuArquivo`, e nao uma lista aqui.
+     Esta linha era `["criar_arquivo","editar_arquivo","gerar_relatorio_a2o"]`, e
+     o custo apareceu medido em producao em 2026-12-17: `gerar_ficha_a2o` existia
+     desde 11/11 e NUNCA mostrou botao de baixar, porque ninguem lembrou de
+     acrescentar o nome dela. O card dizia "Feito." e o arquivo ficava preso na
+     sandbox do servidor. Lista de nomes em duas camadas diverge na primeira
+     ferramenta nova; `escreveNoDisco` no servidor e fonte unica.
+     O fallback cobre o servidor antigo respondendo sem o campo. */
   const PRODUZ_ARQUIVO = ["criar_arquivo", "editar_arquivo", "gerar_relatorio_a2o"];
-  if (PRODUZ_ARQUIVO.includes(data.ferramenta) &&
+  const produziu = typeof data.produziuArquivo === "boolean"
+    ? data.produziuArquivo
+    : PRODUZ_ARQUIVO.includes(data.ferramenta);
+  if (produziu &&
       r.caminho && /\.(jrxml|xml|md|txt|csv|json|py|sql)$/i.test(r.caminho)) {
     const baixar = document.createElement("a");
     baixar.className = "acao-btn confirmar acao-baixar";
