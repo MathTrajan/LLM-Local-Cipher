@@ -216,9 +216,23 @@ console.log("\nSecao \"O que fazer\" no resumo");
 }
 {
   const r = jrxml.resumir(FICHA, { caminho: "ficha.jrxml" });
-  checar("ficha recusa a ferramenta e aponta o _ficha.py",
-    /ISTO E FICHA CADASTRAL/.test(r) && /_ficha\.py/.test(r));
-  checar("ficha proibe afirmar geracao", /NAO diga que gerou/.test(r));
+  /* ⚠️ Estes dois casos cobravam o contrato ANTIGO ("aponte o _ficha.py", "NAO
+     diga que gerou") e foram reescritos em 2026-12-17, depois de medir em
+     producao que a instrucao velha era a causa do comportamento errado: o
+     modelo recusava gerar ficha e mandava o usuario rodar script a mao, mesmo
+     com `gerar_ficha_a2o` disponivel e funcionando. Nao foram apagados; passam
+     a travar o contrato novo, inclusive a parte que mais importa (a acao vem
+     antes do motivo, medicao de 16/11). */
+  checar("ficha manda converter o PROPRIO arquivo",
+    /ficha_a2o_de_arquivo/.test(r) && /ISTO E FICHA CADASTRAL/.test(r), r.slice(-600));
+  checar("ficha oferece a acao ANTES do motivo",
+    r.indexOf("ficha_a2o_de_arquivo") < r.indexOf("ISTO E FICHA CADASTRAL"));
+  checar("ficha entrega origem e saida prontas",
+    /origem="ficha\.jrxml"/.test(r) && /saida="ficha-a2o\.jrxml"/.test(r), r.slice(-600));
+  checar("ficha manda nao perguntar antes", /[Nn]ao pergunte nada/.test(r));
+  checar("ficha deixa gerar_ficha_a2o como caso a parte",
+    /So use gerar_ficha_a2o/.test(r) && /controle_pneus/.test(r));
+  checar("ficha nao aponta mais o script a mao", !/_ficha\.py/.test(r));
   checar("ficha nao manda chamar gerar_relatorio_a2o", !/Chame a ferramenta AGORA/.test(r));
 }
 {
@@ -287,7 +301,11 @@ const PEDIDOS_QUE_NAO_DEVEM_FORCAR = [
 (async () => {
   for (const msg of PEDIDOS_QUE_DEVEM_FORCAR) {
     const forca = await agent.devoForcarGeracao(msg, { listagemArquivos: ARVORE_COM_JRXML });
-    checar(`forca a ferramenta: "${msg.slice(0, 44)}"`, forca === true);
+    /* ⚠️ Truthy, nao `=== true`: desde 2026-12-17 a funcao devolve o NOME da
+       ferramenta a forcar, porque forcar a de tabela numa ficha fazia o
+       montador recusar e o modelo repassar a recusa. */
+    checar(`forca a ferramenta: "${msg.slice(0, 44)}"`,
+      typeof forca === "string" && forca.length > 0, `veio: ${forca}`);
   }
   for (const msg of PEDIDOS_QUE_NAO_DEVEM_FORCAR) {
     const forca = await agent.devoForcarGeracao(msg, { listagemArquivos: ARVORE_COM_JRXML });
@@ -320,13 +338,17 @@ const PEDIDOS_QUE_NAO_DEVEM_FORCAR = [
     checar("origem AGREGADA nao forca a ferramenta: o modelo tem de perguntar",
       (await agent.devoForcarGeracao("inclua o campo tomador", {})) === false);
 
+    /* ⚠️ Era "ficha tambem nao forca", e valia enquanto NAO existia ferramenta
+       de ficha a partir de arquivo: forcar so produziria arquivo errado mais
+       rapido. Com `ficha_a2o_de_arquivo` no lugar desde 2026-12-17, o certo e
+       forcar ELA. O que continua proibido e forcar o montador de TABELA aqui. */
     fs.writeFileSync(alvo, FICHA);
-    checar("origem FICHA tambem nao forca",
-      (await agent.devoForcarGeracao("inclua o campo tomador", {})) === false);
+    checar("origem FICHA forca a ferramenta de ficha",
+      (await agent.devoForcarGeracao("inclua o campo tomador", {})) === "ficha_a2o_de_arquivo");
 
     fs.writeFileSync(alvo, LISTAGEM);
-    checar("origem LISTAGEM continua forcando",
-      (await agent.devoForcarGeracao("inclua o campo tomador", {})) === true);
+    checar("origem LISTAGEM continua forcando o montador de tabela",
+      (await agent.devoForcarGeracao("inclua o campo tomador", {})) === "gerar_relatorio_a2o");
 
     fs.unlinkSync(alvo);
   }
@@ -740,6 +762,139 @@ const PEDIDOS_QUE_NAO_DEVEM_FORCAR = [
     let reprovou = false;
     try { jrxml.validar(comEspessuraErrada, { padraoA2O: true }); } catch (_) { reprovou = true; }
     checar("validador REPROVA espessura fora da lista", reprovou);
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // Ficha crua -> padrao A2O (ficha_a2o_de_arquivo, 2026-12-17)
+  // ─────────────────────────────────────────────────────────────
+  /* ⚠️ Fixture com GEOMETRIA de verdade, nao `rotulos(n)`: o que esta sendo
+     testado aqui e justamente o emparelhamento por posicao, que uma fixture
+     sem x/y nao exercita. Duas bandas, porque banda e o que vira secao, e a
+     segunda tem um rotulo solto no topo para virar titulo. */
+  const rot = (x, y, w, t) =>
+    `<staticText><reportElement x="${x}" y="${y}" width="${w}" height="12"/><text><![CDATA[${t}]]></text></staticText>`;
+  const val = (x, y, w, e) =>
+    `<textField><reportElement x="${x}" y="${y}" width="${w}" height="12"/>` +
+    `<textFieldExpression><![CDATA[${e}]]></textFieldExpression></textField>`;
+
+  const FICHA_CRUA = `<?xml version="1.0"?>
+<jasperReport name="crua" pageWidth="595" pageHeight="842" columnWidth="555">
+<parameter name="LOGO_FILIAL" class="java.lang.String"/>
+<field name="codigo" class="java.lang.String"/>
+<field name="placa" class="java.lang.String"/>
+<field name="valor" class="java.math.BigDecimal"/>
+<detail>
+<band height="30">${rot(2, 0, 70, "Código:")}${val(72, 0, 200, "$F{codigo}")}${rot(279, 0, 70, "Placa:")}${val(349, 0, 200, "$F{placa}")}</band>
+<band height="30">${rot(0, 0, 80, "Bloco B")}${rot(0, 14, 70, "Valor:")}${val(72, 14, 100, "$F{valor}")}</band>
+</detail>
+</jasperReport>`;
+
+  console.log("\nFicha crua para o padrao A2O");
+  {
+    const secoes = jrxml.secoesDaFicha(FICHA_CRUA);
+    checar("separa uma secao por banda", secoes.length === 2, `secoes=${secoes.length}`);
+    checar("rotulo solto no topo vira titulo da secao",
+      secoes[1] && secoes[1].titulo === "Bloco B", JSON.stringify(secoes.map((s) => s.titulo)));
+    const itens = secoes.flatMap((s) => s.itens);
+    checar("emparelha os tres rotulos com os campos certos",
+      itens.length === 3
+        && itens[0].rotulo === "Código" && itens[0].campo === "codigo"
+        && itens[1].rotulo === "Placa" && itens[1].campo === "placa"
+        && itens[2].rotulo === "Valor" && itens[2].campo === "valor",
+      JSON.stringify(itens.map((i) => [i.rotulo, i.campo])));
+    checar("classe do campo vem do contrato",
+      itens[2] && /BigDecimal/.test(itens[2].classe || ""), itens[2] && itens[2].classe);
+  }
+
+  {
+    const fsp = require("fs/promises");
+    const dir = process.env.CIPHER_ARQUIVOS_RAIZ;
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.writeFile(path.join(dir, "crua.jrxml"), FICHA_CRUA, "utf8");
+
+    const r = await arquivos.executarFerramenta("ficha_a2o_de_arquivo", { origem: "crua.jrxml" });
+    const saida = await fsp.readFile(path.join(dir, r.caminho), "utf8");
+
+    checar("gera a saida com sufixo -a2o", r.caminho === "crua-a2o.jrxml", r.caminho);
+    checar("a saida NAO tem columnHeader", !/<columnHeader>/.test(saida));
+    /* ⚠️ Aqui se cobra "nao e listagem", nao "e ficha". Com 3 campos o
+       `classificarLayout` devolve `indefinido`, e esta certo: ele exige sinal
+       suficiente e uma fixture minima nao da. O risco que importa e a saida
+       voltar a ser lida como TABELA na proxima leitura, porque ai o Cipher
+       ofereceria `gerar_relatorio_a2o` no proprio arquivo que acabou de gerar.
+       Com a ficha real de 63 campos o veredito e `ficha`, medido em 17/12. */
+    checar("a saida nao e lida como listagem",
+      jrxml.classificarLayout(saida).tipo !== "listagem", jrxml.classificarLayout(saida).tipo);
+    checar("a saida passa no validador do padrao A2O", (() => {
+      try { jrxml.validar(saida, { padraoA2O: true }); return true; } catch (_) { return false; }
+    })());
+    checar("o contrato da origem e preservado inteiro",
+      /name="codigo"/.test(saida) && /name="placa"/.test(saida) && /name="valor"/.test(saida)
+        && /name="LOGO_FILIAL"/.test(saida));
+    checar("BigDecimal ganha o formatador de numero",
+      /DecimalFormat\("#,##0\.00"/.test(saida));
+    checar("o resultado declara as secoes",
+      Array.isArray(r.secoes) && r.secoes.length === 2, JSON.stringify(r.secoes));
+
+    /* As recusas: cada uma protege contra entregar arquivo plausivel e errado. */
+    const recusa = async (nome, spec, codigo) => {
+      let cod = null;
+      try { await arquivos.executarFerramenta("ficha_a2o_de_arquivo", spec); }
+      catch (e) { cod = e.code || e.codigo || e.message; }
+      checar(nome, String(cod).includes(codigo), String(cod).slice(0, 120));
+    };
+    await recusa("recusa saida igual a origem",
+      { origem: "crua.jrxml", saida: "crua.jrxml" }, "SAIDA_IGUAL_ORIGEM");
+
+    await fsp.writeFile(path.join(dir, "lista.jrxml"), LISTAGEM_PEQUENA, "utf8");
+    await recusa("recusa origem que e LISTAGEM",
+      { origem: "lista.jrxml", saida: "lista-a2o.jrxml" }, "ORIGEM_E_LISTAGEM");
+  }
+
+  /* ⚠️ Fica aqui, e nao no testar-arquivos.js, porque o defeito apareceu neste
+     fluxo: a ficha era gerada e o card dizia so "Feito.". O que se cobra e que
+     TODA ferramenta que deixa arquivo ofereca download, e que as que nao
+     deixam nao ofereçam. A lista equivalente vivia cravada no app.js e
+     `gerar_ficha_a2o` passou cinco semanas sem botao. */
+  /* ⚠️ A ferramenta FORCADA tem de casar com o formato da origem. Era booleana
+     e a mensagem cravava `gerar_relatorio_a2o`: medido em producao em
+     2026-12-17 com uma ficha de 3 campos, o forcamento obrigou o montador de
+     TABELA, que recusou, e o modelo repassou a recusa falando em colunas.
+     Forcar a ferramenta errada e pior que nao forcar. */
+  console.log("\nQual ferramenta o forcamento escolhe");
+  {
+    const fsp2 = require("fs/promises");
+    const dir = process.env.CIPHER_ARQUIVOS_RAIZ;
+    const casos = [
+      ["ficha.jrxml", FICHA, "ficha_a2o_de_arquivo"],
+      ["lst.jrxml", LISTAGEM_PEQUENA, "gerar_relatorio_a2o"],
+    ];
+    for (const [nome, conteudo, esperado] of casos) {
+      // So este .jrxml na pasta, para `origemMaisRecente` ser deterministico.
+      for (const velho of await fsp2.readdir(dir)) {
+        if (velho.endsWith(".jrxml")) await fsp2.rm(path.join(dir, velho), { force: true });
+      }
+      await fsp2.writeFile(path.join(dir, nome), conteudo, "utf8");
+      const alvo = await agent.devoForcarGeracao("gere o relatorio no padrao a2o", {
+        listagemArquivos: `- ${nome}`,
+      });
+      checar(`origem ${nome} forca ${esperado}`, alvo === esperado, `veio: ${alvo}`);
+    }
+  }
+
+  console.log("\nQuem entrega arquivo para baixar");
+  {
+    for (const t of ["ficha_a2o_de_arquivo", "gerar_ficha_a2o", "gerar_relatorio_a2o",
+                     "criar_arquivo", "editar_arquivo"]) {
+      checar(`${t} entrega arquivo`, arquivos.entregaArquivo(t) === true);
+    }
+    /* `apagar_arquivo` escreve no disco (move para a Lixeira) e devolve
+       `caminho`: oferecer download dele daria 404 no arquivo apagado. */
+    for (const t of ["apagar_arquivo", "ler_arquivo", "listar_pasta"]) {
+      checar(`${t} NAO entrega arquivo`, arquivos.entregaArquivo(t) === false);
+    }
+    checar("ferramenta desconhecida nao entrega arquivo",
+      arquivos.entregaArquivo("inexistente") === false);
   }
 
   console.log(`\nRESULTADO: ${ok} ok, ${falhas} falha(s)`);

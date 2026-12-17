@@ -1182,6 +1182,143 @@ async function gerarRelatorioA2O(spec = {}) {
 }
 
 /**
+ * Pega uma FICHA CRUA e devolve a MESMA ficha no padrao A2O.
+ *
+ * ⚠️ Esta e a peca que faltava, e a falta era estrutural, nao um ajuste de
+ * prompt. Ate 2026-12-17 havia dois caminhos e nenhum atendia o pedido mais
+ * obvio do usuario ("subo uma ficha sem formatacao, recebo ela no padrao"):
+ *
+ *   gerar_relatorio_a2o  le o arquivo do usuario, mas so produz TABELA e
+ *                        recusa ficha de proposito.
+ *   gerar_ficha_a2o      produz ficha, mas a OFICIAL de uma base conhecida,
+ *                        ignorando o anexo por completo.
+ *
+ * Ficha e 51% do acervo real (222 arquivos, 2026-11-11), entao o caso mais
+ * comum era o unico sem caminho. O modelo respondia "nao pode ser convertido
+ * com as ferramentas atuais", e estava certo.
+ *
+ * O contrato (parameters e fields) e copiado do original, nunca transcrito, e
+ * as secoes saem das `<band>` do detail dele. Ver `secoesDaFicha` no jrxml.js.
+ */
+async function gerarFichaPadraoA2O(spec = {}) {
+  garantirRaiz();
+
+  let origem = spec.origem ? String(spec.origem) : null;
+
+  /* Mesma razao do `herdarDe` do montador: o fluxo real e "subi o arquivo e
+     pedi a versao nova", e o modelo esquece de informar a origem. */
+  if (!origem || !(await existeCaminho(origem))) {
+    const recente = await origemMaisRecente({ ignorar: path.basename(String(spec.saida || "")) });
+    if (!recente) {
+      throw new ErroArquivo(
+        "Nao ha .jrxml na pasta para usar como origem. Peca ao usuario para enviar a ficha.",
+        "SEM_ORIGEM"
+      );
+    }
+    if (origem) console.warn(`[a2o] origem "${origem}" nao existe; usando "${recente.nome}"`);
+    origem = recente.nome;
+  }
+
+  const saida = String(spec.saida || "").trim()
+    || `${path.basename(origem).replace(/\.jrxml$/i, "")}-a2o.jrxml`;
+
+  if (path.basename(saida) === path.basename(origem)) {
+    throw new ErroArquivo(
+      `A saida "${saida}" e o proprio arquivo de origem. Escolha outro nome.`,
+      "SAIDA_IGUAL_ORIGEM"
+    );
+  }
+  if (!/\.jrxml$/i.test(saida)) {
+    throw new ErroArquivo("A saida precisa terminar em .jrxml.", "EXTENSAO_NAO_PERMITIDA");
+  }
+
+  const xmlOrigem = await fsp.readFile(resolverSeguro(origem), "utf8");
+  const formato = formatoDe(xmlOrigem);
+
+  /* ⚠️ COMPOSTO continua recusado, pelo mesmo motivo de sempre: subrelatorio
+     decide o formato sozinho e esta ferramenta nao reproduz os subrelatorios.
+     Entregar a parte de cima como se fosse o documento inteiro seria pior que
+     recusar. A proibicao vem antes do motivo, medicao de 16/11. */
+  if (formato.tipo === "composto") {
+    throw new ErroArquivo(
+      `NAO use esta ferramenta neste arquivo e nao tente outra. "${origem}" tem ` +
+        `${formato.subreports} subreport(s) e ${formato.componentes} componente(s) aninhado(s), ` +
+        `que esta ferramenta nao reproduz: o que sairia seria so a parte de cima, ` +
+        `plausivel e incompleta. Converter isto exige um gerador novo em agents/.`,
+      "FORMATO_COMPOSTO"
+    );
+  }
+  if (formato.tipo === "listagem") {
+    throw new ErroArquivo(
+      `"${origem}" e LISTAGEM (tabela com ${formato.alturaCabecalho}px de cabecalho de ` +
+        `coluna), nao ficha. Use gerar_relatorio_a2o, que monta tabela.`,
+      "ORIGEM_E_LISTAGEM"
+    );
+  }
+
+  const secoes = jrxml.secoesDaFicha(xmlOrigem);
+  const itens = secoes.reduce((n, s) => n + s.itens.length, 0);
+  if (!itens) {
+    throw new ErroArquivo(
+      `Nao achei nenhum par de rotulo e campo no detail de "${origem}", entao a ficha ` +
+        `sairia vazia. Confirme com o usuario se este arquivo e mesmo a ficha de origem.`,
+      "SEM_PARES"
+    );
+  }
+
+  const { parametros, campos } = await contratoDe(origem);
+  if (!campos.length) {
+    throw new ErroArquivo(
+      `"${origem}" nao declara nenhum <field>, entao a ficha nao emitiria nada.`,
+      "SEM_CAMPOS"
+    );
+  }
+
+  const nomeBase = path.basename(saida).replace(/\.jrxml$/i, "");
+  const xml = montadorA2O.montar({
+    nome: nomeBase.replace(/\W/g, "_"),
+    titulo: spec.titulo || "FICHA",
+    subtitulo: spec.subtitulo || nomeBase.replace(/[-_]+/g, " "),
+    parametros,
+    campos,
+    secoes,
+    rodape: spec.rodape || spec.subtitulo || nomeBase,
+  });
+
+  jrxml.validar(xml, { padraoA2O: true });
+
+  const alvo = resolverSeguro(saida);
+  /* Mesma guarda do montador de listagem: nunca gravar sobre .jrxml que nao
+     saiu daqui, porque o alvo pode ser o proprio original do usuario. */
+  try {
+    const existente = (await fsp.readFile(alvo, "utf8")).slice(0, 4000);
+    if (!montadorA2O.foiGeradoAqui(existente)) {
+      throw new ErroArquivo(
+        `"${relativo(alvo)}" ja existe e NAO foi gerado aqui: gravar ali destruiria ` +
+          `o arquivo do usuario. Use outro nome.`,
+        "SOBRESCREVERIA_ORIGEM"
+      );
+    }
+  } catch (erro) {
+    if (erro.name === "ErroArquivo") throw erro;
+  }
+
+  await fsp.mkdir(path.dirname(alvo), { recursive: true });
+  await fsp.writeFile(alvo, xml, "utf8");
+
+  return {
+    caminho: relativo(alvo),
+    bytes: Buffer.byteLength(xml, "utf8"),
+    origem,
+    secoes: secoes.map((s) => ({ titulo: s.titulo, campos: s.itens.length })),
+    campos: campos.length,
+    nota:
+      "Ficha montada no padrao A2O a partir da origem, com o contrato copiado dela. " +
+      "O teste real e emitir no servidor: nao afirme que passou.",
+  };
+}
+
+/**
  * Gera uma FICHA chamando o gerador OFICIAL da equipe da A2O.
  *
  * ⚠️ Existe porque o montador acima cobre LISTAGEM e so. Medido no acervo real
@@ -1289,10 +1426,56 @@ async function gerarFichaA2O({ base, saida } = {}) {
 }
 
 const FERRAMENTAS = {
+  ficha_a2o_de_arquivo: {
+    executar: gerarFichaPadraoA2O,
+    destrutiva: false,
+    escreve: true,
+    entrega: true,
+    resumo: (a) =>
+      `Levar a ficha "${a.origem || "enviada"}" ao padrao A2O` +
+      (a.saida ? ` como "${a.saida}"` : ""),
+    schema: {
+      type: "function",
+      function: {
+        name: "ficha_a2o_de_arquivo",
+        description:
+          "Pega uma FICHA .jrxml que o usuario enviou, sem formatacao ou fora do padrao, e devolve " +
+          "A MESMA ficha no padrao A2O, pronta para baixar. Use sempre que o pedido for " +
+          "'poe esta ficha no padrao', 'formata este arquivo' ou 'gera a versao A2O deste'. " +
+          "Copia os parametros e os campos do original e monta as secoes a partir dele: " +
+          "voce nao precisa transcrever nada. " +
+          "Diferente de gerar_ficha_a2o, que ignora o anexo e produz a ficha oficial de uma base.",
+        parameters: {
+          type: "object",
+          properties: {
+            origem: {
+              type: "string",
+              description:
+                "Nome do .jrxml de origem na pasta. Omitido, usa o .jrxml mais recente, " +
+                "que e quase sempre o que o usuario acabou de enviar.",
+            },
+            saida: {
+              type: "string",
+              description:
+                "Nome do arquivo novo, terminando em .jrxml. Omitido, usa " +
+                "\"<nome-da-origem>-a2o.jrxml\". Nunca igual a origem.",
+            },
+            subtitulo: {
+              type: "string",
+              description: "Titulo que a pessoa le no cabecalho, ex: \"Ficha do Veiculo\".",
+            },
+          },
+          required: [],
+        },
+      },
+    },
+  },
   gerar_ficha_a2o: {
     executar: gerarFichaA2O,
     destrutiva: false,
     escreve: true,
+    entrega: true,
+    requer: () => a2oOficial.disponivel(),
     resumo: (a) => `Gerar a ficha "${a.base}" pelo gerador oficial da A2O`,
     schema: {
       type: "function",
@@ -1332,6 +1515,8 @@ const FERRAMENTAS = {
     executar: gerarRelatorioA2O,
     destrutiva: false,
     escreve: true,
+    entrega: true,
+    requer: () => a2oOficial.disponivel(),
     resumo: (a) => {
       const extras = [];
       if ((a.kpis || []).length) extras.push(`${a.kpis.length} KPI`);
@@ -1503,6 +1688,7 @@ const FERRAMENTAS = {
     executar: criarArquivo,
     destrutiva: false,
     escreve: true,
+    entrega: true,
     resumo: (a) => `Criar o arquivo "${a.caminho}"`,
     schema: {
       type: "function",
@@ -1526,6 +1712,7 @@ const FERRAMENTAS = {
     executar: editarArquivo,
     destrutiva: true,
     escreve: true,
+    entrega: true,
     resumo: (a) => `Substituir o conteudo de "${a.caminho}"`,
     schema: {
       type: "function",
@@ -1676,8 +1863,23 @@ async function arvoreResumida(maxItens = 60) {
   return linhas;
 }
 
+/**
+ * Os schemas que o modelo recebe. Ferramenta com `requer` so e ANUNCIADA quando
+ * o ambiente dela existe.
+ *
+ * ⚠️ Anunciar o que nao executa e pior que nao ter a ferramenta: o modelo
+ * promete a acao, o card aparece e o clique falha. Medido em 2026-12-17, em
+ * producao: `gerar_ficha_a2o` e `gerar_relatorio_a2o` eram oferecidas no
+ * servidor, que nao tinha nem o clone do `Impressoes-A2O` nem o venv.
+ *
+ * Avaliado a cada chamada, nao em cache: o acervo pode aparecer (deploy) ou
+ * sumir (disco desmontado) com o processo de pe, e cache aqui seria estado
+ * paralelo divergindo do disco.
+ */
 function schemasDasFerramentas() {
-  return Object.values(FERRAMENTAS).map((f) => f.schema);
+  return Object.values(FERRAMENTAS)
+    .filter((f) => typeof f.requer !== "function" || f.requer())
+    .map((f) => f.schema);
 }
 
 function existeFerramenta(nome) {
@@ -1701,6 +1903,26 @@ function escreveNoDisco(nome) {
 
 function ehDestrutiva(nome) {
   return existeFerramenta(nome) ? FERRAMENTAS[nome].destrutiva : true;
+}
+
+/**
+ * A acao deixa um arquivo que o usuario pode BAIXAR? E o que decide o botao de
+ * download no card.
+ *
+ * ⚠️ Nao da para derivar de `escreve` nem de `destrutiva`, e as duas tentativas
+ * falharam na mesma tarde de 2026-12-17: `escreve` sozinho inclui
+ * `apagar_arquivo`, que ofereceria download de arquivo recem-mandado para a
+ * Lixeira (404 garantido); `escreve && !destrutiva` exclui `editar_arquivo`,
+ * que e destrutiva por sobrescrever mas entrega arquivo igual as outras.
+ * Sao tres perguntas diferentes, entao sao tres flags.
+ *
+ * Declarado junto da ferramenta de proposito: quem escrever a proxima ve os
+ * tres campos vizinhos. A lista equivalente vivia cravada no `app.js` e
+ * `gerar_ficha_a2o` passou cinco semanas sem botao de baixar porque ninguem
+ * lembrou de acrescentar o nome la.
+ */
+function entregaArquivo(nome) {
+  return existeFerramenta(nome) ? FERRAMENTAS[nome].entrega === true : false;
 }
 
 /**
@@ -1759,6 +1981,8 @@ module.exports = {
   existeFerramenta,
   resumirAcao,
   ehDestrutiva,
+  entregaArquivo,
+  formatoDe,
   escreveNoDisco,
   origemMaisRecente,
   ErroArquivo,

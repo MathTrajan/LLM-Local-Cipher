@@ -310,6 +310,172 @@ function desescapar(txt) {
     .replace(/&amp;/g, "&");
 }
 
+/** Le x/y/width/height do `<reportElement>` de um elemento. */
+function geometria(bloco) {
+  const m = bloco.match(/<reportElement[^>]*\bx="(-?\d+)"[^>]*\by="(-?\d+)"[^>]*\bwidth="(\d+)"[^>]*\bheight="(\d+)"/);
+  if (!m) return null;
+  return { x: +m[1], y: +m[2], w: +m[3], h: +m[4] };
+}
+
+/**
+ * Emparelha ROTULO com CAMPO numa ficha crua, que e o que falta para levar uma
+ * ficha sem formatacao ao padrao A2O.
+ *
+ * ⚠️ O emparelhamento e por GEOMETRIA, nao por nome. Numa ficha o rotulo nao tem
+ * relacao nenhuma com o nome do campo: "Código:" fica ao lado de
+ * `$F{id}.getId()`. Medido no `veiculo_imprimir_4.jrxml`, o padrao dominante e
+ * rotulo a ESQUERDA na mesma linha (x=2 w=70 para o rotulo, x=72 para o valor),
+ * e o segundo caso e rotulo ACIMA. Os dois estao cobertos, nesta ordem.
+ *
+ * ⚠️ A expressao original e PRESERVADA quando nao e um `$F{campo}` simples.
+ * Reescrever `$F{id}.getId()` como `$F{id}` mudaria o que sai impresso, e o
+ * arquivo compilaria assim mesmo: o erro so apareceria no PDF do cliente. So
+ * campo simples ganha formatador do padrao (data, dinheiro, inteiro).
+ */
+function paresDaFicha(conteudo) {
+  return secoesDaFicha(conteudo).flatMap((s) => s.itens);
+}
+
+/**
+ * O mesmo emparelhamento, agrupado por SECAO.
+ *
+ * ⚠️ A secao sai de `<band>`, e isso foi medido, nao escolhido: o `<detail>` de
+ * uma ficha tem VARIAS bandas, e cada uma reinicia o `y` em zero. O
+ * `veiculo_imprimir_4.jrxml` tem tres (40/35, 15/14, 15/14 rotulos/campos), que
+ * sao os dados do veiculo e as duas carretas. Lendo o detail inteiro de uma vez
+ * apareciam tres rotulos diferentes em x=0,1,2 com y=0 e um campo em y=-159, e o
+ * emparelhamento saia embaralhado — foi assim que "Situação" casou com
+ * `$F{carreta1}.getId()`. Banda tambem e a divisao visual que o original ja
+ * tinha, entao vira secao do padrao A2O sem inventar agrupamento.
+ */
+function secoesDaFicha(conteudo) {
+  const xml = String(conteudo || "");
+  const detalhe = (xml.match(/<detail>[\s\S]*?<\/detail>/) || [""])[0];
+  if (!detalhe) return [];
+
+  const classes = new Map(
+    [...xml.matchAll(/<field\s+name="([^"]+)"\s+class="([^"]+)"/g)].map((m) => [m[1], m[2]])
+  );
+
+  const bandas = [...detalhe.matchAll(/<band[\s>][\s\S]*?<\/band>/g)].map((m) => m[0]);
+  return bandas
+    .map((banda, i) => secaoDaBanda(banda, classes, i))
+    .filter((s) => s.itens.length);
+}
+
+/** Extrai uma secao de UMA banda. Coordenadas sao relativas a ela. */
+function secaoDaBanda(detalhe, classes, indice) {
+  const rotulos = [...detalhe.matchAll(/<staticText>[\s\S]*?<\/staticText>/g)]
+    .map((m) => {
+      const g = geometria(m[0]);
+      const t = desescapar(limparExpr((m[0].match(/<text>([\s\S]*?)<\/text>/) || [])[1] || ""));
+      return g && t ? { ...g, texto: t.replace(/\s*:\s*$/, ""), usado: false } : null;
+    })
+    .filter(Boolean);
+
+  const campos = [...detalhe.matchAll(/<textField[\s>][\s\S]*?<\/textField>/g)]
+    .map((m) => {
+      const g = geometria(m[0]);
+      const expr = limparExpr(
+        (m[0].match(/<textFieldExpression>([\s\S]*?)<\/textFieldExpression>/) || [])[1] || ""
+      );
+      return g && expr ? { ...g, expr } : null;
+    })
+    .filter(Boolean);
+
+  /* ⚠️ O emparelhamento e por CAMINHADA DA LINHA, nao por "rotulo mais proximo".
+     A busca gulosa pelo vizinho mais perto foi tentada primeiro e erra: medido
+     no `veiculo_imprimir_4.jrxml`, ela casou "Situação" com
+     `$F{carreta1}.getId()` e "Código" com `$F{situacao}`, porque um campo
+     reivindicava o rotulo de OUTRA coluna da mesma linha antes do dono dele
+     chegar. Ficha e lida da esquerda para a direita: rotulo, valor, rotulo,
+     valor. Entao percorre-se a linha nessa ordem e cada rotulo fica com o
+     primeiro campo a sua direita, antes do proximo rotulo. */
+  const tolerancia = 4;
+  /* ⚠️ `ref` aponta para o objeto ORIGINAL. Antes isto era `{...r, tipo}`, e a
+     copia quebrava o `Set` de rotulos ja usados: nenhum `usados.has(r)` casava,
+     entao todo rotulo ja emparelhado reaparecia como candidato a titulo da
+     secao. O sintoma era o titulo "Código Placa" na banda principal. */
+  const tudo = [
+    ...rotulos.map((r) => ({ ref: r, x: r.x, y: r.y, w: r.w, h: r.h, tipo: "rotulo" })),
+    ...campos.map((c) => ({ ref: c, x: c.x, y: c.y, w: c.w, h: c.h, tipo: "campo" })),
+  ].sort((a, b) => a.y - b.y || a.x - b.x);
+
+  /* Agrupa por linha: y proximo dentro da tolerancia conta como a mesma linha,
+     porque rotulo e valor raramente tem o y exatamente igual. */
+  const linhas = [];
+  for (const el of tudo) {
+    const linha = linhas.find((l) => Math.abs(l.y - el.y) <= tolerancia);
+    if (linha) linha.itens.push(el);
+    else linhas.push({ y: el.y, itens: [el] });
+  }
+
+  const pares = [];
+  const semRotulo = [];
+  for (const linha of linhas) {
+    linha.itens.sort((a, b) => a.x - b.x);
+    let pendente = null;
+    for (const el of linha.itens) {
+      if (el.tipo === "rotulo") {
+        pendente = el;
+        continue;
+      }
+      if (pendente) {
+        pares.push({ rotulo: pendente.ref, campo: el.ref });
+        pendente = null;
+      } else {
+        semRotulo.push(el.ref);
+      }
+    }
+  }
+
+  /* Campo que ficou sem rotulo na propria linha: tenta o rotulo IMEDIATAMENTE
+     ACIMA, que e o segundo arranjo mais comum (rotulo em cima, valor embaixo). */
+  const usados = new Set(pares.map((p) => p.rotulo));
+  for (const c of semRotulo) {
+    const acima = rotulos
+      .filter((r) => !usados.has(r) && r.x < c.x + c.w && c.x < r.x + r.w)
+      .map((r) => ({ r, vao: c.y - (r.y + r.h) }))
+      .filter((o) => o.vao >= -2 && o.vao <= 12)
+      .sort((a, b) => a.vao - b.vao)[0];
+    if (acima) {
+      usados.add(acima.r);
+      pares.push({ rotulo: acima.r, campo: c });
+    } else {
+      pares.push({ rotulo: null, campo: c });
+    }
+  }
+
+  pares.sort((a, b) => a.campo.y - b.campo.y || a.campo.x - b.campo.x);
+
+  /* Rotulo que sobrou sem campo nenhum e TITULO da secao, nao campo perdido.
+     E o caso de "Carreta 1" e "Carreta 2": texto solto no topo da banda,
+     nomeando o bloco. Vale so o que esta na primeira linha da banda, senao
+     qualquer rotulo orfao viraria titulo. */
+  const sobrando = rotulos.filter((r) => !usados.has(r));
+  const topo = Math.min(...sobrando.map((r) => r.y), Infinity);
+  const titulo = sobrando
+    .filter((r) => r.y <= topo + tolerancia)
+    .sort((a, b) => a.x - b.x)
+    .map((r) => r.texto)
+    .join(" ")
+    .trim();
+
+  const itens = pares.map(({ rotulo, campo: c }) => {
+    const simples = c.expr.match(/^\$F\{([A-Za-z_]\w*)\}$/);
+    const campo = simples ? simples[1] : null;
+    return {
+      rotulo: rotulo ? rotulo.texto : campo || "Campo",
+      campo,
+      expr: campo ? null : c.expr,
+      classe: campo ? classes.get(campo) || "java.lang.String" : null,
+      largura: c.w,
+    };
+  });
+
+  return { titulo: titulo || (indice === 0 ? "Dados" : `Bloco ${indice + 1}`), itens };
+}
+
 /**
  * Conta os rotulos de todas as bandas de um tipo (`detail`, `columnHeader`...).
  *
@@ -586,15 +752,32 @@ function instrucaoDeUso(xml, caminho) {
     ? `"${String(caminho).replace(/\.jrxml$/i, "")}-a2o.jrxml"`
     : '"<nome-do-original>-a2o.jrxml"';
 
+  /* ⚠️ Este bloco mandava "aponte o _ficha.py" e "NAO gere arquivo", e ficou
+     ERRADO quando `gerar_ficha_a2o` nasceu: a ferramenta chama o proprio
+     `_ficha.py` pelo gerador oficial, dentro do chat. Medido em producao em
+     2026-12-17, o modelo obedecia a letra — recusava gerar e mandava o usuario
+     rodar script a mao — e o resultado parecia burrice do modelo quando era a
+     instrucao. Dizer o que NAO serve sem dizer o que serve so deixa saida ruim.
+
+     Ordem deliberada, pela medicao de 16/11: a ACAO vem antes do motivo. Com a
+     justificativa na frente, o modelo lia tudo e aplicava o comeco.
+
+     A honestidade que precisa estar aqui: `gerar_ficha_a2o` produz a ficha
+     OFICIAL de uma base, nao uma conversao do anexo. Sem isto o modelo promete
+     transformar o arquivo do cliente, que nenhuma ferramenta faz. */
   if (tipo === "ficha") {
     return (
       `\n\n## O que fazer\n` +
+      `Chame ficha_a2o_de_arquivo AGORA, com origem=${caminho ? `"${caminho}"` : "este arquivo"} ` +
+      `e saida=${sugestao}. Ela leva ESTA ficha ao padrao A2O, copiando os ` +
+      `parametros, os campos e as secoes do proprio arquivo. Nao pergunte nada ` +
+      `antes: o usuario ja mandou o arquivo e ja disse o que quer.\n` +
       `ISTO E FICHA CADASTRAL: nao tem columnHeader e empilha ${sinais.rotulosDetail} ` +
-      `rotulos no detail, um ao lado de cada campo.\n` +
-      `A ferramenta gerar_relatorio_a2o faz TABELA e NAO serve aqui. ` +
-      `Diga isso ao usuario em uma frase e aponte o _ficha.py, que monta campo ` +
-      `empilhado em secoes.\n` +
-      `NAO gere arquivo e NAO diga que gerou: nenhum arquivo existe nesta resposta.`
+      `rotulos no detail, um ao lado de cada campo. Por isso gerar_relatorio_a2o, ` +
+      `que faz TABELA, nao serve aqui.\n` +
+      `So use gerar_ficha_a2o se o usuario pedir a ficha OFICIAL de uma base ` +
+      `(pessoa, veiculo, controle_pneus, check_list, checklist_frota, requisicao, ` +
+      `relcpr_parcela): aquela ignora o anexo e entrega outro documento.`
     );
   }
 
@@ -679,3 +862,5 @@ function instrucaoDeUso(xml, caminho) {
 
 module.exports.resumir = resumir;
 module.exports.classificarLayout = classificarLayout;
+module.exports.paresDaFicha = paresDaFicha;
+module.exports.secoesDaFicha = secoesDaFicha;

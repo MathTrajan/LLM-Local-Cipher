@@ -268,6 +268,83 @@ function linhaDeDetalhe(colunas, w) {
   return { elementos: el, altura: 13 };
 }
 
+/* ═══════════════════════════════════════════════════════════
+   FICHA: CAMPO EMPILHADO EM SECOES
+   ═══════════════════════════════════════════════════════════
+   Ficha e 51% do acervo real da A2O (222 arquivos, medido em 2026-11-11) e era
+   justamente o que o montador NAO fazia: ele so montava tabela, e uma ficha
+   crua nao tinha caminho nenhum para virar padrao A2O.
+
+   ⚠️ Por que aqui e nao num gerador Python novo no repo da A2O: tudo que o
+   conferidor oficial cobra (paleta, escala de fonte, espessura de linha) ja
+   mora neste arquivo, copiado do `_ficha.py` e travado por teste. Layout novo
+   reaproveitando estas primitivas nasce conferido; script novo la fora
+   precisaria replicar as mesmas constantes, que e exatamente a divergencia que
+   ja custou o bug das espessuras (0.25/0.5/1.0 contra 0.5/0.75/1.25).
+
+   Nao substitui o `_ficha.py`: ficha com imagem, mapa de eixos ou lista
+   aninhada continua sendo trabalho dele. Isto cobre o caso comum, que e rotulo
+   mais valor em secoes. */
+
+/** Formatador a partir da classe Java do campo, igual a tabela do manual. */
+function formatoDaClasse(classe) {
+  const c = String(classe || "");
+  if (/LocalDateTime|Timestamp/.test(c)) return "datahora";
+  if (/LocalDate|\bDate\b/.test(c)) return "data";
+  if (/Integer|Long|BigInteger|Short/.test(c)) return "inteiro";
+  if (/BigDecimal|Double|Float/.test(c)) return "numero";
+  if (/Boolean/.test(c)) return "simnao";
+  return "texto";
+}
+
+const FICHA_COLUNAS = 2;   // duas por linha: rotulo curto em cima, valor embaixo
+const FICHA_ALTURA_CELULA = 20;
+const FICHA_ALTURA_TITULO = 14;
+
+/**
+ * Monta as secoes empilhadas da ficha.
+ * `secoes` = [{titulo, itens: [{rotulo, campo|expr, classe, formato}]}]
+ */
+function secoesDeFicha(secoes, w) {
+  const el = [];
+  let y = 0;
+
+  for (const sec of secoes) {
+    const itens = (sec.itens || []).filter((i) => i && (i.campo || i.expr));
+    if (!itens.length) continue;
+
+    el.push(st(0, y, w, 9, String(sec.titulo || "Dados").toUpperCase(), {
+      size: F_ROTULO, bold: true, forecolor: AZUL,
+    }));
+    el.push(line(0, y + 10, w, AZUL_CLARO, L_FINO));
+    y += FICHA_ALTURA_TITULO;
+
+    const colW = Math.floor(w / FICHA_COLUNAS);
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i];
+      const col = i % FICHA_COLUNAS;
+      const x = col * colW;
+      const larg = (col === FICHA_COLUNAS - 1 ? w - x : colW) - 6;
+
+      el.push(st(x, y, larg, 7, String(it.rotulo || "").toUpperCase(), {
+        size: F_ROTULO, forecolor: ROTULO,
+      }));
+      el.push(tf(x, y + 7, larg, 11,
+        exprDaColuna({ ...it, formato: it.formato || formatoDaClasse(it.classe) }),
+        { size: F_VALOR, forecolor: TEXTO }));
+
+      // Fecha a linha no fim da coluna ou no ultimo item da secao.
+      if (col === FICHA_COLUNAS - 1 || i === itens.length - 1) {
+        el.push(line(0, y + FICHA_ALTURA_CELULA - 1, w, SEP, L_FINO));
+        y += FICHA_ALTURA_CELULA;
+      }
+    }
+    y += 6;   // respiro antes da proxima secao
+  }
+
+  return { elementos: el, altura: y };
+}
+
 function banda(altura, elementos) {
   return `<band height="${Math.round(altura)}" splitType="Stretch">\n      ${elementos.join("\n      ")}\n    </band>`;
 }
@@ -430,6 +507,9 @@ function montar(spec = {}) {
   const w = paisagem ? W_PAISAGEM : W;
 
   const nome = esc(spec.nome || "Relatorio");
+  const secoes = (spec.secoes || []).filter(
+    (s) => s && Array.isArray(s.itens) && s.itens.some((i) => i && (i.campo || i.expr))
+  );
   const colunas = normalizarLarguras(
     (spec.colunas || []).filter((c) => c && (c.campo || c.expr)),
     w
@@ -511,7 +591,14 @@ function montar(spec = {}) {
   const cab = cabecalho(spec.titulo || "LISTAGEM", spec.subtitulo || spec.nome || "", w);
   partes.push(`  <pageHeader>\n    ${banda(cab.altura, cab.elementos)}\n  </pageHeader>`);
 
-  if (colunas.length) {
+  /* ⚠️ FICHA nao tem columnHeader, e isso nao e detalhe de estilo: e o sinal que
+     o `classificarLayout` usa para dizer que o arquivo E ficha. Emitir faixa de
+     coluna aqui faria a propria saida ser reclassificada como listagem na
+     proxima leitura. */
+  if (secoes.length) {
+    const fic = secoesDeFicha(secoes, w);
+    partes.push(`  <detail>\n    ${banda(fic.altura, fic.elementos)}\n  </detail>`);
+  } else if (colunas.length) {
     const faixa = faixaDeColunas(colunas, w);
     partes.push(`  <columnHeader>\n    ${banda(faixa.altura, faixa.elementos)}\n  </columnHeader>`);
     const det = linhaDeDetalhe(colunas, w);
@@ -552,7 +639,7 @@ function montar(spec = {}) {
 }
 
 module.exports = {
-  montar, foiGeradoAqui, MARCADOR_ATUAL,
+  montar, foiGeradoAqui, MARCADOR_ATUAL, secoesDeFicha, formatoDaClasse,
   AZUL, W, W_PAISAGEM, FMT,
   // Usadas pelo jrxml.js para reprovar a saida do montador com o mesmo critario
   // do `_conferir_padrao.py` da empresa.
