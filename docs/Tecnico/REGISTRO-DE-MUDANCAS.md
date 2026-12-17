@@ -20,6 +20,62 @@ aqui — recriar à mão seria inventar horário.
 
 <!-- AUTO:INSERIR-APOS — publicacoes bem-sucedidas sao gravadas logo abaixo desta linha; nao remova este marcador -->
 
+### 2026-12-17 19:08 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `61659a2` feat(a2o): topbar OFICIAL em todo modelo gerado, com .py ou sem
+  - `8f88152` fix(conhecimento): manual sai de data/, que e pasta de estado e nao e versionada
+  - `32c6c7a` feat(a2o): subrelatorio vira lista interna, com os campos reais do DTO
+
+### 2026-12-17 19:06 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `8f88152` fix(conhecimento): manual sai de data/, que e pasta de estado e nao e versionada
+  - `32c6c7a` feat(a2o): subrelatorio vira lista interna, com os campos reais do DTO
+  - `98403e2` feat(a2o): composto sem modelo oficial passa a sair, com a omissao declarada
+
+### 2026-12-17 18:59 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `32c6c7a` feat(a2o): subrelatorio vira lista interna, com os campos reais do DTO
+  - `98403e2` feat(a2o): composto sem modelo oficial passa a sair, com a omissao declarada
+  - `338e4a6` fix(a2o): a explicacao do composto dizia 'outro documento' e enganou
+
+### 2026-12-17 17:46 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `98403e2` feat(a2o): composto sem modelo oficial passa a sair, com a omissao declarada
+  - `338e4a6` fix(a2o): a explicacao do composto dizia 'outro documento' e enganou
+  - `d1ca4e8` fix(a2o): composto que e base de ficha oficial passa a oferecer a oficial
+
+### 2026-12-17 17:39 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `338e4a6` fix(a2o): a explicacao do composto dizia 'outro documento' e enganou
+  - `d1ca4e8` fix(a2o): composto que e base de ficha oficial passa a oferecer a oficial
+  - `868ac1c` docs(registro): entradas automaticas das publicacoes de 17/12
+
+### 2026-12-17 17:33 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `338e4a6` fix(a2o): a explicacao do composto dizia 'outro documento' e enganou
+  - `d1ca4e8` fix(a2o): composto que e base de ficha oficial passa a oferecer a oficial
+  - `868ac1c` docs(registro): entradas automaticas das publicacoes de 17/12
+
+### 2026-12-17 17:18 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `d1ca4e8` fix(a2o): composto que e base de ficha oficial passa a oferecer a oficial
+  - `868ac1c` docs(registro): entradas automaticas das publicacoes de 17/12
+  - `156b7fc` fix(cipher): seis falhas que o teste de navegador expos
+
+### 2026-12-17 16:13 — Servidor Sentinel (Cipher v2.2.0)
+- Publicado pelo deploy-cipher.sh.
+- Commits recentes:
+  - `868ac1c` docs(registro): entradas automaticas das publicacoes de 17/12
+  - `156b7fc` fix(cipher): seis falhas que o teste de navegador expos
+  - `a6a2456` feat(a2o): ficha crua vira padrao A2O, com o contrato do proprio arquivo
+
 ### 2026-12-17 15:32 — Servidor Sentinel (Cipher v2.2.0)
 - Publicado pelo deploy-cipher.sh.
 - Commits recentes:
