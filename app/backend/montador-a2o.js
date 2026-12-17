@@ -345,6 +345,86 @@ function secoesDeFicha(secoes, w) {
   return { elementos: el, altura: y };
 }
 
+/* ═══════════════════════════════════════════════════════════
+   LISTA DE COLECAO (jr:list), NO LUGAR DE SUBRELATORIO
+   ═══════════════════════════════════════════════════════════
+   ⚠️ A forma foi COPIADA do `pessoa_imprimir_1.jrxml` oficial, nao inventada.
+   Tres detalhes de la que, omitidos, quebram em silencio:
+
+   1. `xmlns:jr` e declarado NO PROPRIO `<jr:list>`, nao na raiz. O `xsi` do
+      `schemaLocation` vem da raiz, que o montador ja declara.
+   2. O `dataSourceExpression` tem guarda de nulo:
+      `$F{x} == null ? new ArrayList() : $F{x}`. Sem ela, colecao nula derruba a
+      emissao em vez de imprimir vazio.
+   3. `<subDataset>` vai ANTES de `<parameter>`, pela ordem do DTD. Fora dela o
+      JasperReports recusa o arquivo apontando a secao seguinte.
+*/
+const JR_NS = 'xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components"'
+  + ' xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports/components'
+  + ' http://jasperreports.sourceforge.net/xsd/components.xsd"';
+
+const LISTA_ALTURA_LINHA = 12;
+
+/** `<subDataset>` de uma colecao. Vai no topo, antes dos parametros. */
+function subDataset(nome, campos) {
+  const linhas = campos
+    .map((c) => `    <field name="${esc(c.nome)}" class="${esc(c.classe || "java.lang.String")}"/>`)
+    .join("\n");
+  return `  <subDataset name="${esc(nome)}" uuid="${u()}">\n${linhas}\n  </subDataset>`;
+}
+
+/**
+ * O bloco visivel da lista: titulo, faixa de cabecalho e as linhas.
+ * `lista` = {nome, titulo, colecao, campos:[{nome, classe}]}
+ */
+function blocoDeLista(lista, w, y) {
+  const el = [];
+  const campos = lista.campos.slice(0, 8);
+  const larguraCol = Math.floor(w / campos.length);
+
+  el.push(st(0, y, w, 9, String(lista.titulo || lista.colecao).toUpperCase(), {
+    size: F_ROTULO, bold: true, forecolor: AZUL,
+  }));
+  el.push(line(0, y + 10, w, AZUL_CLARO, L_FINO));
+
+  // Faixa de cabecalho da lista, com os nomes dos campos.
+  let x = 0;
+  for (const [i, c] of campos.entries()) {
+    const larg = (i === campos.length - 1 ? w - x : larguraCol) - 4;
+    el.push(st(x + 2, y + 13, larg, 8, c.nome, { size: F_ROTULO, forecolor: ROTULO }));
+    x += i === campos.length - 1 ? w - x : larguraCol;
+  }
+
+  /* As celulas ficam dentro do `<jr:listContents>`, com coordenadas RELATIVAS a
+     ele: por isso y=0 aqui, e nao o y do bloco. */
+  const celulas = [];
+  let cx = 0;
+  for (const [i, c] of campos.entries()) {
+    const larg = (i === campos.length - 1 ? w - cx : larguraCol) - 4;
+    celulas.push(tf(cx + 2, 0, larg, LISTA_ALTURA_LINHA,
+      exprDaColuna({ campo: c.nome, formato: formatoDaClasse(c.classe) }),
+      { size: F_TEXTO, forecolor: TEXTO }));
+    cx += i === campos.length - 1 ? w - cx : larguraCol;
+  }
+  celulas.push(line(0, LISTA_ALTURA_LINHA - 1, w, SEP, L_FINO));
+
+  el.push(
+    `<componentElement>${reportElement(0, y + 22, w, LISTA_ALTURA_LINHA)}`
+    + `<jr:list ${JR_NS} printOrder="Vertical">`
+    + `<datasetRun subDataset="${esc(lista.nome)}" uuid="${u()}">`
+    + `<dataSourceExpression>${cdata(
+        `new net.sf.jasperreports.engine.data.JRBeanCollectionDataSource(`
+        + `$F{${lista.colecao}} == null ? new java.util.ArrayList() : $F{${lista.colecao}})`
+      )}</dataSourceExpression>`
+    + `</datasetRun>`
+    + `<jr:listContents height="${LISTA_ALTURA_LINHA}" width="${w}">`
+    + celulas.join("")
+    + `</jr:listContents></jr:list></componentElement>`
+  );
+
+  return { elementos: el, altura: 22 + LISTA_ALTURA_LINHA + 6 };
+}
+
 function banda(altura, elementos) {
   return `<band height="${Math.round(altura)}" splitType="Stretch">\n      ${elementos.join("\n      ")}\n    </band>`;
 }
@@ -510,6 +590,12 @@ function montar(spec = {}) {
   const secoes = (spec.secoes || []).filter(
     (s) => s && Array.isArray(s.itens) && s.itens.some((i) => i && (i.campo || i.expr))
   );
+  /* Lista de colecao: substitui subrelatorio por `jr:list` no mesmo arquivo.
+     `nome` e o id do subDataset, saneado porque o DTD nao aceita qualquer
+     caractere e o nome da colecao vem do .jrxml de origem. */
+  const listas = (spec.listas || [])
+    .filter((l) => l && l.colecao && Array.isArray(l.campos) && l.campos.length)
+    .map((l, i) => ({ ...l, nome: `ds_${String(l.colecao).replace(/\W/g, "")}_${i}` }));
   const colunas = normalizarLarguras(
     (spec.colunas || []).filter((c) => c && (c.campo || c.expr)),
     w
@@ -562,6 +648,13 @@ function montar(spec = {}) {
      contrato mora no .jrxml que veio do sistema. */
   partes.push(`  <property name="br.com.a2o.gerado.por" value="${MARCADOR_ATUAL}"/>`);
 
+  /* ⚠️ ANTES dos <parameter>, pela ordem do DTD (property, import, template,
+     style, subDataset, parameter, ...). Fora dela o JasperReports recusa o
+     arquivo e a mensagem aponta a secao seguinte, nao a errada. */
+  for (const l of listas) {
+    partes.push(subDataset(l.nome, l.campos));
+  }
+
   for (const p of spec.parametros || []) {
     partes.push(`  <parameter name="${esc(p.nome)}" class="${esc(p.classe || "java.lang.String")}"/>`);
   }
@@ -595,9 +688,16 @@ function montar(spec = {}) {
      o `classificarLayout` usa para dizer que o arquivo E ficha. Emitir faixa de
      coluna aqui faria a propria saida ser reclassificada como listagem na
      proxima leitura. */
-  if (secoes.length) {
-    const fic = secoesDeFicha(secoes, w);
-    partes.push(`  <detail>\n    ${banda(fic.altura, fic.elementos)}\n  </detail>`);
+  if (secoes.length || listas.length) {
+    const fic = secoes.length ? secoesDeFicha(secoes, w) : { elementos: [], altura: 0 };
+    const elementos = [...fic.elementos];
+    let altura = fic.altura;
+    for (const l of listas) {
+      const bloco = blocoDeLista(l, w, altura);
+      elementos.push(...bloco.elementos);
+      altura += bloco.altura;
+    }
+    partes.push(`  <detail>\n    ${banda(altura, elementos)}\n  </detail>`);
   } else if (colunas.length) {
     const faixa = faixaDeColunas(colunas, w);
     partes.push(`  <columnHeader>\n    ${banda(faixa.altura, faixa.elementos)}\n  </columnHeader>`);
@@ -639,7 +739,7 @@ function montar(spec = {}) {
 }
 
 module.exports = {
-  montar, foiGeradoAqui, MARCADOR_ATUAL, secoesDeFicha, formatoDaClasse,
+  montar, foiGeradoAqui, MARCADOR_ATUAL, secoesDeFicha, formatoDaClasse, blocoDeLista,
   AZUL, W, W_PAISAGEM, FMT,
   // Usadas pelo jrxml.js para reprovar a saida do montador com o mesmo critario
   // do `_conferir_padrao.py` da empresa.

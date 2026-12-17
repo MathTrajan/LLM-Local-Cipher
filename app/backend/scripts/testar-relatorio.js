@@ -32,6 +32,19 @@ const agent = require("../agent");
 // aqui faria o estado inicial divergir dos outros dois smoke tests.
 arquivos.garantirRaiz();
 
+/* ⚠️ Limpa os .jrxml da sandbox de teste ANTES de comecar, e nao so no fim.
+   A sandbox persiste entre execucoes, e limpeza no fim nao roda quando o script
+   morre no meio: em 2026-12-17 uma rodada que quebrou deixou dois COMPOSTO ali,
+   e a rodada SEGUINTE reprovou 14 casos de forcamento que nao tinham relacao
+   nenhuma com o defeito, porque `devoForcarGeracao` viu composto como origem.
+   Estado inicial conhecido vale mais que faxina no fim. */
+{
+  const fs = require("fs");
+  for (const f of fs.readdirSync(process.env.CIPHER_ARQUIVOS_RAIZ)) {
+    if (f.endsWith(".jrxml")) fs.rmSync(path.join(process.env.CIPHER_ARQUIVOS_RAIZ, f), { force: true });
+  }
+}
+
 let ok = 0;
 let falhas = 0;
 
@@ -983,13 +996,54 @@ ${campos(10)}
       /ficha_a2o_de_arquivo/.test(av2) && !/gerar_ficha_a2o com base/.test(av2), av2.slice(-240));
     checar("e avisa que os subrelatorios NAO entram",
       /NAO entram/.test(av2) && /omitido/.test(av2), av2.slice(-200));
+  }
+
+  /* ⚠️ Subrelatorio vira `jr:list` no MESMO arquivo quando o DTO da colecao e
+     encontrado. Decisao do usuario em 2026-12-17, depois de ele autorizar o
+     `DTO/` no servidor. O que se cobra aqui e o contrato dos dois lados:
+     resolvido vira lista, NAO resolvido vira omissao declarada. Nunca campo
+     inventado. */
+  console.log("\nSubrelatorio virando lista interna");
+  {
+    const a2o = require("../a2o-oficial");
+    const dto = a2o.camposDaColecao("pessoaBanco");
+    const temDto = !!dto;
+    if (!temDto) {
+      console.log("  (pulado: DTO/ nao esta nesta maquina)");
+    } else {
+      checar("resolve os campos da colecao pelo DTO",
+        dto.classe === "PessoaBancoDTO" && dto.campos.length > 0,
+        JSON.stringify(dto && dto.campos && dto.campos.map((c) => c.nome)));
+      checar("nao resolve nome fora da convencao",
+        a2o.camposDaColecao("naoExisteEssaColecao") === null);
+      checar("nome invalido nao quebra", a2o.camposDaColecao("") === null);
+
+      const montador = require("../montador-a2o");
+      const xml = montador.montar({
+        nome: "x", titulo: "FICHA", subtitulo: "X",
+        campos: [{ nome: "pessoaBanco", classe: "java.util.List" }],
+        secoes: [{ titulo: "Dados", itens: [{ rotulo: "Nome", campo: "nome", classe: "java.lang.String" }] }],
+        listas: [{ titulo: "pessoaBanco", colecao: "pessoaBanco", campos: dto.campos }],
+      });
+      checar("emite jr:list e subDataset, sem subreport",
+        /<jr:list /.test(xml) && /<subDataset /.test(xml) && !/<subreport[\s>]/.test(xml));
+      checar("o subDataset vem ANTES do parameter e do field",
+        xml.indexOf("<subDataset ") < xml.indexOf("<field name="), "ordem do DTD");
+      checar("a fonte de dados tem guarda de nulo",
+        /== null \? new java\.util\.ArrayList\(\)/.test(xml));
+      checar("o xmlns:jr vai no proprio jr:list", /<jr:list xmlns:jr=/.test(xml));
+      checar("a saida com lista passa no validador do padrao", (() => {
+        try { jrxml.validar(xml, { padraoA2O: true }); return true; } catch (_) { return false; }
+      })());
+    }
 
     /* ⚠️ Limpa os dois COMPOSTO. A sandbox de teste PERSISTE entre execucoes, e
        deixar composto nela faz `devoForcarGeracao` desligar o forcamento na
        rodada SEGUINTE: na primeira vez isso reprovou 14 casos que nao tinham
        nada a ver, e o relatorio apontou o lugar errado. */
+    const fspLimpeza = require("fs/promises");
     for (const lixo of ["pessoa_imprimir_3.jrxml", "cliente-qualquer.jrxml"]) {
-      await fsp3.rm(path.join(dir, lixo), { force: true });
+      await fspLimpeza.rm(path.join(process.env.CIPHER_ARQUIVOS_RAIZ, lixo), { force: true });
     }
   }
 

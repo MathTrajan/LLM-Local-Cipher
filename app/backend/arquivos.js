@@ -1316,10 +1316,24 @@ async function gerarFichaPadraoA2O(spec = {}) {
     );
   }
 
-  const omitidos = formato.tipo === "composto"
-    ? jrxml.subrelatoriosDe(xmlOrigem)
-        .map((s) => s.colecao || s.arquivo || `subrelatorio ${s.indice + 1}`)
-    : [];
+  /* ⚠️ Cada subrelatorio vira `jr:list` no MESMO arquivo quando o DTO da colecao
+     e encontrado, e so entra em `omitido` quando nao e. Era tudo omitido ate
+     2026-12-17; com o `DTO/` disponivel, o caso comum passa a sair completo.
+     A resolucao e por nome (`pessoaBanco` -> `PessoaBancoDTO`), entao falha em
+     nome fora da convencao — e falhar aqui significa DECLARAR, nunca inventar
+     campo. */
+  const subs = formato.tipo === "composto" ? jrxml.subrelatoriosDe(xmlOrigem) : [];
+  const listas = [];
+  const omitidos = [];
+  for (const sub of subs) {
+    const rotulo = sub.colecao || sub.arquivo || `subrelatorio ${sub.indice + 1}`;
+    const dto = sub.colecao ? a2oOficial.camposDaColecao(sub.colecao) : null;
+    if (dto) {
+      listas.push({ titulo: sub.colecao, colecao: sub.colecao, campos: dto.campos });
+    } else {
+      omitidos.push(rotulo);
+    }
+  }
   if (formato.tipo === "listagem") {
     throw new ErroArquivo(
       `"${origem}" e LISTAGEM (tabela com ${formato.alturaCabecalho}px de cabecalho de ` +
@@ -1354,6 +1368,7 @@ async function gerarFichaPadraoA2O(spec = {}) {
     parametros,
     campos,
     secoes,
+    listas,
     rodape: spec.rodape || spec.subtitulo || nomeBase,
   });
 
@@ -1387,6 +1402,9 @@ async function gerarFichaPadraoA2O(spec = {}) {
     /* ⚠️ `omitido` e `aviso` existem para a omissao NAO sumir no caminho. O
        front ja mostra `aviso` em destaque no card (ver `acao-aviso` no app.js),
        entao e por ali que o usuario fica sabendo sem ler o JSON. */
+    ...(listas.length
+      ? { listas: listas.map((l) => ({ colecao: l.colecao, campos: l.campos.length })) }
+      : {}),
     ...(omitidos.length ? { omitido: omitidos } : {}),
     ...(omitidos.length
       ? {

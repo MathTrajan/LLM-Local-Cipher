@@ -233,6 +233,75 @@ function baseDoArquivo(nome) {
   return null;
 }
 
+/* Tipos Java que um `<field>` de JasperReports imprime direto. Enum e tipo
+   desconhecido viram `java.lang.Object`, que e o que o proprio
+   `pessoa_imprimir_1.jrxml` oficial faz com `tipo`. */
+const TIPO_JASPER = {
+  String: "java.lang.String",
+  Integer: "java.lang.Integer",
+  Long: "java.lang.Long",
+  Short: "java.lang.Short",
+  BigDecimal: "java.math.BigDecimal",
+  BigInteger: "java.math.BigInteger",
+  Double: "java.lang.Double",
+  Float: "java.lang.Float",
+  Boolean: "java.lang.Boolean",
+  LocalDate: "java.time.LocalDate",
+  LocalDateTime: "java.time.LocalDateTime",
+  Date: "java.util.Date",
+};
+
+const MAX_CAMPOS_LISTA = 6;
+
+/**
+ * Os campos de uma colecao, lidos do DTO do CFAWeb.
+ *
+ * ⚠️ Isto existe porque o `.jrxml` dos subrelatorios NAO esta no repositorio
+ * (so o `.jasper` compilado) e a colecao vem declarada `java.util.List` sem o
+ * tipo. Sem os campos, converter um composto so dava para entregar o corpo
+ * principal com a omissao declarada. Com o DTO, a lista sai com os campos
+ * reais, como na ficha oficial.
+ *
+ * ⚠️ O casamento e HEURISTICO, por nome: `pessoaBanco` -> `PessoaBancoDTO.java`.
+ * E a mesma convencao que o `_achar_bean.py` usa, e erra em campo cujo nome
+ * fuja dela. Por isso quem chama trata `null` como "nao sei" e declara a
+ * omissao, em vez de inventar.
+ *
+ * Campo que aponta para outro DTO ou para PK fica de FORA: imprimir objeto
+ * aninhado daria o toString() dele no PDF. O oficial resolve isso com getter
+ * encadeado, que depende de conhecer a classe de destino.
+ */
+function camposDaColecao(nomeColecao) {
+  const nome = String(nomeColecao || "").trim();
+  if (!/^[a-z]\w*$/.test(nome)) return null;
+
+  const classe = nome[0].toUpperCase() + nome.slice(1) + "DTO";
+  const raizDto = path.join(RAIZ_A2O, "DTO");
+  if (!fs.existsSync(raizDto)) return null;
+
+  /* Varredura rasa e barata: os DTO ficam em DTO/<modulo>/<Classe>.java. */
+  let arquivo = null;
+  for (const modulo of fs.readdirSync(raizDto)) {
+    const tentativa = path.join(raizDto, modulo, `${classe}.java`);
+    if (fs.existsSync(tentativa)) { arquivo = tentativa; break; }
+  }
+  if (!arquivo) return null;
+
+  const fonte = fs.readFileSync(arquivo, "utf8");
+  const campos = [];
+  for (const m of fonte.matchAll(/^\s*private\s+(?!static)([\w.<>]+)\s+(\w+)\s*;/gm)) {
+    const [, tipoBruto, campo] = m;
+    const tipo = tipoBruto.replace(/<.*>/, "");
+    if (/DTO$|PK$|^List$|^Set$|^Map$/.test(tipo)) continue;   // aninhado ou colecao
+    const jasper = TIPO_JASPER[tipo] || (/Enum$/.test(tipo) ? "java.lang.Object" : null);
+    if (!jasper) continue;
+    campos.push({ nome: campo, classe: jasper });
+    if (campos.length >= MAX_CAMPOS_LISTA) break;
+  }
+
+  return campos.length ? { classe, arquivo: path.relative(RAIZ_A2O, arquivo), campos } : null;
+}
+
 /** As bases disponiveis, para o modelo escolher sem adivinhar nome de arquivo. */
 function bases() {
   return Object.entries(GERADORES).map(([chave, g]) => ({
@@ -358,6 +427,7 @@ module.exports = {
   diagnostico,
   disponivel,
   baseDoArquivo,
+  camposDaColecao,
   bases,
   gerar,
   conferir,
