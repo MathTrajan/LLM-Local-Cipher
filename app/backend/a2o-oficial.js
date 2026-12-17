@@ -262,7 +262,7 @@ const MAX_CAMPOS_LISTA = 6;
  * principal com a omissao declarada. Com o DTO, a lista sai com os campos
  * reais, como na ficha oficial.
  *
- * ⚠️ O casamento e HEURISTICO, por nome: `pessoaBanco` -> `PessoaBancoDTO.java`.
+ * ⚠️ O casamento e HEURISTICO, por nome: `<colecao>` -> `<Colecao>DTO.java`.
  * E a mesma convencao que o `_achar_bean.py` usa, e erra em campo cujo nome
  * fuja dela. Por isso quem chama trata `null` como "nao sei" e declara a
  * omissao, em vez de inventar.
@@ -300,6 +300,31 @@ function camposDaColecao(nomeColecao) {
   }
 
   return campos.length ? { classe, arquivo: path.relative(RAIZ_A2O, arquivo), campos } : null;
+}
+
+/**
+ * A primeira colecao que o resolvedor consegue resolver nesta maquina.
+ *
+ * ⚠️ Existe para o TESTE nao cravar nome de classe do ERP do cliente: este
+ * repositorio e publico, e o que precisa ser exercitado e a resolucao, nao um
+ * nome especifico. Devolve `null` quando o `DTO/` nao esta presente, e ai o
+ * teste se declara pulado em vez de falhar.
+ */
+function primeiraColecaoResolvivel() {
+  const raizDto = path.join(RAIZ_A2O, "DTO");
+  if (!fs.existsSync(raizDto)) return null;
+  for (const modulo of fs.readdirSync(raizDto)) {
+    const pasta = path.join(raizDto, modulo);
+    if (!fs.statSync(pasta).isDirectory()) continue;
+    for (const arq of fs.readdirSync(pasta)) {
+      const m = arq.match(/^([A-Z]\w*)DTO\.java$/);
+      if (!m) continue;
+      const colecao = m[1][0].toLowerCase() + m[1].slice(1);
+      const dto = camposDaColecao(colecao);
+      if (dto) return { ...dto, colecao };
+    }
+  }
+  return null;
 }
 
 /* Parametros que o cabecalho e o rodape do padrao exigem, com a classe LIDA do
@@ -507,6 +532,7 @@ module.exports = {
   disponivel,
   baseDoArquivo,
   camposDaColecao,
+  primeiraColecaoResolvivel,
   cabecalhoOficial,
   PARAMETROS_DO_PADRAO,
   bases,

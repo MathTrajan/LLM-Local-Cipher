@@ -1006,14 +1006,19 @@ ${campos(10)}
   console.log("\nSubrelatorio virando lista interna");
   {
     const a2o = require("../a2o-oficial");
-    const dto = a2o.camposDaColecao("pessoaBanco");
+    /* ⚠️ O nome da colecao e DESCOBERTO no disco, nao cravado aqui. Este
+       repositorio e PUBLICO e o nome das classes do ERP do cliente e interno:
+       cravar o nome de uma delas publicaria um pedaco do modelo de dados dele sem
+       necessidade nenhuma, porque o que se testa e a RESOLUCAO, nao um nome
+       especifico. */
+    const dto = a2o.primeiraColecaoResolvivel();
     const temDto = !!dto;
     if (!temDto) {
       console.log("  (pulado: DTO/ nao esta nesta maquina)");
     } else {
       checar("resolve os campos da colecao pelo DTO",
-        dto.classe === "PessoaBancoDTO" && dto.campos.length > 0,
-        JSON.stringify(dto && dto.campos && dto.campos.map((c) => c.nome)));
+        /DTO$/.test(dto.classe) && dto.campos.length > 0,
+        `${dto.classe}: ${dto.campos.length} campos`);
       checar("nao resolve nome fora da convencao",
         a2o.camposDaColecao("naoExisteEssaColecao") === null);
       checar("nome invalido nao quebra", a2o.camposDaColecao("") === null);
@@ -1021,9 +1026,9 @@ ${campos(10)}
       const montador = require("../montador-a2o");
       const xml = montador.montar({
         nome: "x", titulo: "FICHA", subtitulo: "X",
-        campos: [{ nome: "pessoaBanco", classe: "java.util.List" }],
+        campos: [{ nome: dto.colecao, classe: "java.util.List" }],
         secoes: [{ titulo: "Dados", itens: [{ rotulo: "Nome", campo: "nome", classe: "java.lang.String" }] }],
-        listas: [{ titulo: "pessoaBanco", colecao: "pessoaBanco", campos: dto.campos }],
+        listas: [{ titulo: dto.colecao, colecao: dto.colecao, campos: dto.campos }],
       });
       checar("emite jr:list e subDataset, sem subreport",
         /<jr:list /.test(xml) && /<subDataset /.test(xml) && !/<subreport[\s>]/.test(xml));

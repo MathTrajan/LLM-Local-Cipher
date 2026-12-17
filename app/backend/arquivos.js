@@ -350,7 +350,7 @@ async function lerArquivo({ caminho } = {}) {
                  documento com os subrelatorios achatados em lista interna.
                  Medido no `pessoa_imprimir_1-a2o.jrxml` que o Cipher entregou:
                  0 subreport, 20 referencias a jr:list, 5 subDataset no proprio
-                 arquivo, com `pessoaBanco` e `pessoaTelefone` dentro. E
+                 arquivo, com as colecoes do bean dentro dele. E
                  exatamente "layout unico sem usar os subs". Descrever o que
                  existe como se fosse outra coisa faz o usuario recusar a
                  solucao certa. */
@@ -1326,7 +1326,7 @@ async function gerarFichaPadraoA2O(spec = {}) {
   /* ⚠️ Cada subrelatorio vira `jr:list` no MESMO arquivo quando o DTO da colecao
      e encontrado, e so entra em `omitido` quando nao e. Era tudo omitido ate
      2026-12-17; com o `DTO/` disponivel, o caso comum passa a sair completo.
-     A resolucao e por nome (`pessoaBanco` -> `PessoaBancoDTO`), entao falha em
+     A resolucao e por nome (`<colecao>` -> `<Colecao>DTO`), entao falha em
      nome fora da convencao — e falhar aqui significa DECLARAR, nunca inventar
      campo. */
   const subs = formato.tipo === "composto" ? jrxml.subrelatoriosDe(xmlOrigem) : [];

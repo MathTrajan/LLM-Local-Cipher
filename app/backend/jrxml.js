@@ -317,7 +317,7 @@ function desescapar(txt) {
  * subs nao esta no repositorio (so o `.jasper` compilado e referenciado) e a
  * colecao e declarada `java.util.List` sem o tipo, entao os campos de dentro
  * deles nao sao conhecidos. Medido em `pessoa_imprimir_3.jrxml` em 2026-12-17:
- * dois subs, sobre `$F{pessoaBanco}` e `$F{pessoaTelefone}`.
+ * dois subs, cada um sobre uma colecao `$F{...}` do bean principal.
  *
  * Saber o NOME da colecao e o suficiente para o usuario entender o que falta e
  * pedir o bloco depois. Inventar os campos dela seria entregar um arquivo que
