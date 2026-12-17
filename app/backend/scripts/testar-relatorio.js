@@ -912,10 +912,18 @@ ${campos(10)}
     const r = await arquivos.executarFerramenta("ler_arquivo", { caminho: "pessoa_imprimir_3.jrxml" });
     const av = String(r.aviso || "");
     checar("o aviso oferece a base oficial", /gerar_ficha_a2o com base "pessoa"/.test(av), av.slice(-240));
-    checar("e deixa claro que nao e conversao do anexo",
-      /nao uma conversao do arquivo enviado/.test(av));
-    checar("e continua proibindo converter",
-      /NAO converta este arquivo/.test(av));
+    /* ⚠️ Estes dois cobravam a frase ANTIGA ("nao e uma conversao do arquivo
+       enviado"), que enganou o usuario em 2026-12-17: ele leu como "e outro
+       documento" e pediu que o Cipher achatasse os subs, sem saber que a ficha
+       oficial ja e o achatamento (0 subreport, jr:list com subDataset no
+       proprio arquivo). Agora se cobra que a explicacao diga ARQUIVO UNICO e
+       lista interna, e que NAO diga "outro documento". */
+    checar("explica que e arquivo unico com lista interna",
+      /ARQUIVO UNICO/.test(av) && /jr:list/.test(av), av.slice(-260));
+    checar("proibe chamar a frase de 'outro documento'",
+      /Nao diga que e "outro documento"/.test(av));
+    checar("e continua proibindo as duas ferramentas erradas",
+      /NAO chame gerar_relatorio_a2o nem ficha_a2o_de_arquivo/.test(av));
 
     await fsp3.writeFile(path.join(dir, "cliente-qualquer.jrxml"), COMPOSTO, "utf8");
     const r2 = await arquivos.executarFerramenta("ler_arquivo", { caminho: "cliente-qualquer.jrxml" });

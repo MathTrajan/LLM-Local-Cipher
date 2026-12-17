@@ -344,13 +344,24 @@ async function lerArquivo({ caminho } = {}) {
              sai em segundos. A oferta vai como ALTERNATIVA declarada, nunca
              como conversao do anexo. */
           (a2oOficial.baseDoArquivo(caminho)
-            ? `NAO converta este arquivo e nao chame gerar_relatorio_a2o nem ` +
-              `ficha_a2o_de_arquivo: ele tem subrelatorio e nenhuma das duas o reproduz. ` +
-              `OFERECA, em uma frase, a ficha OFICIAL deste mesmo documento: ` +
-              `gerar_ficha_a2o com base "${a2oOficial.baseDoArquivo(caminho)}". ` +
-              `Deixe claro que ela e a ficha do padrao para este documento, e nao uma ` +
-              `conversao do arquivo enviado: os subrelatorios daqui nao vao nela. ` +
-              `Pergunte se ele quer, e nao gere sem a resposta.`
+            ? /* ⚠️ A frase aqui dizia "nao e uma conversao do arquivo enviado", e
+                 isso ENGANOU o usuario em 2026-12-17: soou como "e outro
+                 documento", quando a ficha oficial e justamente este mesmo
+                 documento com os subrelatorios achatados em lista interna.
+                 Medido no `pessoa_imprimir_1-a2o.jrxml` que o Cipher entregou:
+                 0 subreport, 20 referencias a jr:list, 5 subDataset no proprio
+                 arquivo, com `pessoaBanco` e `pessoaTelefone` dentro. E
+                 exatamente "layout unico sem usar os subs". Descrever o que
+                 existe como se fosse outra coisa faz o usuario recusar a
+                 solucao certa. */
+              `Chame gerar_ficha_a2o com base "${a2oOficial.baseDoArquivo(caminho)}" assim que o ` +
+              `usuario confirmar. NAO chame gerar_relatorio_a2o nem ficha_a2o_de_arquivo. ` +
+              `Explique assim, em uma frase: a ficha oficial desta base E este mesmo documento ` +
+              `em ARQUIVO UNICO, com os ${formato.subreports} subrelatorio(s) substituidos por ` +
+              `lista interna (jr:list com subDataset no proprio arquivo), sem .jasper externo. ` +
+              `Nao diga que e "outro documento" nem que "nao e conversao": e o achatamento do ` +
+              `que ele enviou, feito pelo gerador oficial. O que muda e que o conteudo das ` +
+              `listas vem do padrao, nao copiado deste arquivo.`
             : `NAO recomende ferramenta nenhuma para este arquivo, e nao chame nenhuma. ` +
               `Nem gerar_relatorio_a2o, nem ficha_a2o_de_arquivo, nem gerar_ficha_a2o. A resposta certa e ` +
               `dizer que nao ha caminho automatico e que converter exige um gerador novo em agents/, ` +
@@ -1264,10 +1275,12 @@ async function gerarFichaPadraoA2O(spec = {}) {
         `que esta ferramenta nao reproduz: o que sairia seria so a parte de cima, ` +
         `plausivel e incompleta.` +
         (base
-          ? ` Mas este arquivo e a base da ficha oficial "${base}": ofereca ` +
-            `gerar_ficha_a2o com base "${base}", dizendo que e a ficha do padrao para este ` +
-            `documento e nao uma conversao do anexo.`
-          : ` Converter isto exige um gerador novo em agents/.`),
+          ? ` Use gerar_ficha_a2o com base "${base}": ela entrega ESTE mesmo documento em ` +
+            `arquivo unico, com os subrelatorios substituidos por lista interna (jr:list), ` +
+            `que e o achatamento que o padrao faz.`
+          : ` Converter isto exige um gerador novo em agents/, porque o .jrxml dos ` +
+            `subrelatorios nao esta no repositorio e a colecao e declarada como ` +
+            `java.util.List sem tipo: nao da para saber os campos deles sem inventar.`),
       "FORMATO_COMPOSTO"
     );
   }
