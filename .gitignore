@@ -41,3 +41,10 @@ preview.html
 
 # Indice do modo documentos (RAG) — derivado do vault, nunca versionar
 app/backend/data/
+
+# Pacote de conhecimento JRXML da A2O (2026-12-17). Traz nome de cliente,
+# .jrxml entregue e gerador Python/Java do repositório PRIVADO da organização.
+# Este repositório é PÚBLICO: a linha entrou ANTES de o pacote ser extraído,
+# não depois, porque a janela entre extrair e ignorar é onde o `git add -A`
+# mora. Mesma regra do `_arquivo-local/`.
+Cipher-JRXML/
