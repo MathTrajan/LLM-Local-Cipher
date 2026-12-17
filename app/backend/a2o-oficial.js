@@ -70,6 +70,7 @@ const GERADORES = {
     rotina: "PESSOA",
     subrotina: "IMPRIMIR - Ficha Cadastral",
     arquivo: "pessoa_imprimir_1.jrxml",
+    origem: "pessoa_imprimir_3.jrxml",
     composicao: "linhas",
     descricao: "Ficha cadastral de pessoa (nome, documentos, endereco, contatos)",
   },
@@ -79,6 +80,7 @@ const GERADORES = {
     rotina: "VEICULO",
     subrotina: "IMPRIMIR - Ficha do Veículo",
     arquivo: "veiculo_imprimir_1.jrxml",
+    origem: "veiculo_imprimir_4.jrxml",
     composicao: "cartoes",
     descricao: "Ficha do veiculo, com placa em destaque (F_PLACA 19pt) e cartoes",
   },
@@ -88,6 +90,7 @@ const GERADORES = {
     rotina: "VEICULO",
     subrotina: "IMP_CONTROLE_PNEUS - Controle de Pneus",
     arquivo: "veiculo_imp_controle_pneus_1.jrxml",
+    origem: "veiculo_imp_controle_pneus_7.jrxml",
     composicao: "ficha tecnica com mapa de eixos",
     descricao: "Controle de pneus; arquivo unico, sem subrelatorio (regra 2)",
   },
@@ -97,6 +100,7 @@ const GERADORES = {
     rotina: "VEICULO",
     subrotina: "IMP_CHECK_LIST - Checklist do Veículo",
     arquivo: "veiculo_imp_check_list_1.jrxml",
+    origem: "veiculo_imp_check_list_2.jrxml",
     composicao: "grade de itens",
     descricao: "Checklist do veiculo por item",
   },
@@ -106,6 +110,7 @@ const GERADORES = {
     rotina: "CHECKLIST",
     subrotina: "IMPRIMIR - Checklist de Vistoria",
     arquivo: "checklist_imprimir_1.jrxml",
+    origem: "checklist_imprimir_1.jrxml",
     composicao: "grade de vistoria",
     descricao: "Checklist de vistoria da frota; arquivo unico",
   },
@@ -115,6 +120,7 @@ const GERADORES = {
     rotina: "REQUISICAO",
     subrotina: "IMPRIMIR - Impressão da Requisição",
     arquivo: "requisicao_imprimir_2.jrxml",
+    origem: "requisicao_imprimir_2.jrxml",
     composicao: "grade de celulas",
     descricao: "Impressao da requisicao; anterior ao padrao, reprova no conferidor de proposito",
   },
@@ -124,6 +130,7 @@ const GERADORES = {
     rotina: "RELCPR_PARCELA - Contas a Pagar e Receber",
     subrotina: "IMPRIMIR - Listagem de Vencimentos por Pessoa",
     arquivo: "relcpr_parcela_31_dt_cadastro.jrxml",
+    origem: "relcpr_parcela_31.jrxml",
     composicao: "listagem agrupada por pessoa",
     descricao: "Relatorio da propria A2O; anterior ao padrao, reprova de proposito",
   },
@@ -196,6 +203,34 @@ async function diagnostico() {
  */
 function disponivel() {
   return fs.existsSync(RAIZ_A2O) && fs.existsSync(PYTHON);
+}
+
+/**
+ * Este arquivo E a base de alguma ficha oficial? Devolve a chave ou `null`.
+ *
+ * ⚠️ Nasceu de um teste do usuario em 2026-12-17 que expos uma recusa
+ * tecnicamente correta e praticamente inutil. Ele mandou
+ * `pessoa_imprimir_3.jrxml` e o Cipher respondeu "nao ha caminho automatico,
+ * seria preciso um gerador novo em agents/". Verdade sobre CONVERTER: o arquivo
+ * tem 2 subrelatorios e nenhuma ferramenta os reproduz. Mas aquele arquivo e
+ * exatamente o BACKUP que o `_gerar_pessoa.py` le como padrao, ou seja, a ficha
+ * oficial DELE existe e sai em segundos.
+ *
+ * Recusar sem oferecer o que existe e o mesmo erro de forma do "aponte o
+ * _ficha.py": dizer o que nao serve e calar sobre o que serve.
+ *
+ * A comparacao e por nome de arquivo, que e o que o usuario envia. Nome igual
+ * nao prova que o conteudo e o mesmo, entao quem usa isto oferece a ficha
+ * oficial como ALTERNATIVA ao que foi pedido, nunca como conversao do anexo.
+ */
+function baseDoArquivo(nome) {
+  const alvo = path.basename(String(nome || "")).toLowerCase();
+  if (!alvo) return null;
+  for (const [chave, g] of Object.entries(GERADORES)) {
+    if (g.origem && g.origem.toLowerCase() === alvo) return chave;
+    if (g.arquivo && g.arquivo.toLowerCase() === alvo) return chave;
+  }
+  return null;
 }
 
 /** As bases disponiveis, para o modelo escolher sem adivinhar nome de arquivo. */
@@ -322,6 +357,7 @@ module.exports = {
   ErroA2O,
   diagnostico,
   disponivel,
+  baseDoArquivo,
   bases,
   gerar,
   conferir,

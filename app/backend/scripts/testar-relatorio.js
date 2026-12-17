@@ -882,6 +882,56 @@ const PEDIDOS_QUE_NAO_DEVEM_FORCAR = [
     }
   }
 
+  /* ⚠️ Composto que E base de ficha oficial tem de OFERECER a oficial. Medido
+     num teste do usuario em 2026-12-17: ele mandou `pessoa_imprimir_3.jrxml` e
+     recebeu "nao ha caminho automatico, seria preciso um gerador novo". Correto
+     sobre converter (2 subrelatorios), inutil na pratica: aquele arquivo e o
+     BACKUP que o `_gerar_pessoa.py` le, e a ficha oficial dele sai em segundos.
+     Recusar sem oferecer o que existe e o mesmo erro de forma do antigo
+     "aponte o _ficha.py". */
+  console.log("\nComposto que e base de ficha oficial");
+  {
+    const a2o = require("../a2o-oficial");
+    checar("reconhece o BACKUP da ficha de pessoa",
+      a2o.baseDoArquivo("pessoa_imprimir_3.jrxml") === "pessoa");
+    checar("reconhece o BACKUP da ficha de veiculo",
+      a2o.baseDoArquivo("veiculo_imprimir_4.jrxml") === "veiculo");
+    checar("arquivo qualquer nao vira base oficial",
+      a2o.baseDoArquivo("relatorio-do-cliente.jrxml") === null);
+    checar("nome vazio nao quebra nem casa", a2o.baseDoArquivo("") === null);
+
+    const COMPOSTO = `<?xml version="1.0"?>
+<jasperReport name="comp" pageWidth="595" pageHeight="842">
+${campos(10)}
+<detail><band height="106">${rotulos(20)}<subreport><subreportExpression>x</subreportExpression></subreport></band></detail>
+</jasperReport>`;
+
+    const fsp3 = require("fs/promises");
+    const dir = process.env.CIPHER_ARQUIVOS_RAIZ;
+    await fsp3.writeFile(path.join(dir, "pessoa_imprimir_3.jrxml"), COMPOSTO, "utf8");
+    const r = await arquivos.executarFerramenta("ler_arquivo", { caminho: "pessoa_imprimir_3.jrxml" });
+    const av = String(r.aviso || "");
+    checar("o aviso oferece a base oficial", /gerar_ficha_a2o com base "pessoa"/.test(av), av.slice(-240));
+    checar("e deixa claro que nao e conversao do anexo",
+      /nao uma conversao do arquivo enviado/.test(av));
+    checar("e continua proibindo converter",
+      /NAO converta este arquivo/.test(av));
+
+    await fsp3.writeFile(path.join(dir, "cliente-qualquer.jrxml"), COMPOSTO, "utf8");
+    const r2 = await arquivos.executarFerramenta("ler_arquivo", { caminho: "cliente-qualquer.jrxml" });
+    checar("composto SEM base oficial continua sem oferta",
+      !/gerar_ficha_a2o com base/.test(String(r2.aviso || ""))
+        && /gerador novo em agents/.test(String(r2.aviso || "")));
+
+    /* ⚠️ Limpa os dois COMPOSTO. A sandbox de teste PERSISTE entre execucoes, e
+       deixar composto nela faz `devoForcarGeracao` desligar o forcamento na
+       rodada SEGUINTE: na primeira vez isso reprovou 14 casos que nao tinham
+       nada a ver, e o relatorio apontou o lugar errado. */
+    for (const lixo of ["pessoa_imprimir_3.jrxml", "cliente-qualquer.jrxml"]) {
+      await fsp3.rm(path.join(dir, lixo), { force: true });
+    }
+  }
+
   console.log("\nQuem entrega arquivo para baixar");
   {
     for (const t of ["ficha_a2o_de_arquivo", "gerar_ficha_a2o", "gerar_relatorio_a2o",

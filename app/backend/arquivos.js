@@ -334,14 +334,31 @@ async function lerArquivo({ caminho } = {}) {
          recomendando `gerar_ficha_a2o` de qualquer forma, em 4 de 4 tentativas.
          Ele le o bloco inteiro e aplica o comeco. */
       (formato.tipo === "composto"
-        ? `NAO recomende ferramenta nenhuma para este arquivo, e nao chame nenhuma. ` +
-          `Nem gerar_relatorio_a2o, nem gerar_ficha_a2o, nem _ficha.py. A resposta certa e ` +
-          `dizer que nao ha caminho automatico e que converter exige um gerador novo em agents/, ` +
-          `que e trabalho de desenvolvimento. ` +
-          `Motivo: subrelatorio ou lista aninhada decide o formato sozinho, independente do resto, ` +
-          `entao isto nao e ficha; e o gerador de ficha produz a ficha oficial do padrao, que e ` +
-          `outro documento, sem reproduzir os subrelatorios daqui. ` +
-          `Oferecer uma ferramenta que nao serve entrega um arquivo plausivel no lugar do pedido.`
+        ? /* ⚠️ Quando o arquivo E a base de uma ficha oficial, recusar e calar
+             sobre ela e o mesmo erro de forma do antigo "aponte o _ficha.py":
+             dizer o que nao serve e omitir o que serve. Medido num teste do
+             usuario em 2026-12-17 com `pessoa_imprimir_3.jrxml`, que e o BACKUP
+             lido pelo `_gerar_pessoa.py`: a recusa estava correta sobre
+             CONVERTER (2 subrelatorios, nenhuma ferramenta os reproduz) e
+             inutil na pratica, porque a ficha oficial daquele mesmo documento
+             sai em segundos. A oferta vai como ALTERNATIVA declarada, nunca
+             como conversao do anexo. */
+          (a2oOficial.baseDoArquivo(caminho)
+            ? `NAO converta este arquivo e nao chame gerar_relatorio_a2o nem ` +
+              `ficha_a2o_de_arquivo: ele tem subrelatorio e nenhuma das duas o reproduz. ` +
+              `OFERECA, em uma frase, a ficha OFICIAL deste mesmo documento: ` +
+              `gerar_ficha_a2o com base "${a2oOficial.baseDoArquivo(caminho)}". ` +
+              `Deixe claro que ela e a ficha do padrao para este documento, e nao uma ` +
+              `conversao do arquivo enviado: os subrelatorios daqui nao vao nela. ` +
+              `Pergunte se ele quer, e nao gere sem a resposta.`
+            : `NAO recomende ferramenta nenhuma para este arquivo, e nao chame nenhuma. ` +
+              `Nem gerar_relatorio_a2o, nem ficha_a2o_de_arquivo, nem gerar_ficha_a2o. A resposta certa e ` +
+              `dizer que nao ha caminho automatico e que converter exige um gerador novo em agents/, ` +
+              `que e trabalho de desenvolvimento. ` +
+              `Motivo: subrelatorio ou lista aninhada decide o formato sozinho, independente do resto, ` +
+              `entao isto nao e ficha; e o gerador de ficha produz a ficha oficial do padrao, que e ` +
+              `outro documento, sem reproduzir os subrelatorios daqui. ` +
+              `Oferecer uma ferramenta que nao serve entrega um arquivo plausivel no lugar do pedido.`)
         : formato.tipo === "ficha"
           ? `gerar_relatorio_a2o recusa este formato; a ficha do padrao sai por gerar_ficha_a2o.`
           : `gerar_relatorio_a2o atende este arquivo.`) +
@@ -1240,11 +1257,17 @@ async function gerarFichaPadraoA2O(spec = {}) {
      Entregar a parte de cima como se fosse o documento inteiro seria pior que
      recusar. A proibicao vem antes do motivo, medicao de 16/11. */
   if (formato.tipo === "composto") {
+    const base = a2oOficial.baseDoArquivo(origem);
     throw new ErroArquivo(
-      `NAO use esta ferramenta neste arquivo e nao tente outra. "${origem}" tem ` +
+      `NAO use esta ferramenta neste arquivo. "${origem}" tem ` +
         `${formato.subreports} subreport(s) e ${formato.componentes} componente(s) aninhado(s), ` +
         `que esta ferramenta nao reproduz: o que sairia seria so a parte de cima, ` +
-        `plausivel e incompleta. Converter isto exige um gerador novo em agents/.`,
+        `plausivel e incompleta.` +
+        (base
+          ? ` Mas este arquivo e a base da ficha oficial "${base}": ofereca ` +
+            `gerar_ficha_a2o com base "${base}", dizendo que e a ficha do padrao para este ` +
+            `documento e nao uma conversao do anexo.`
+          : ` Converter isto exige um gerador novo em agents/.`),
       "FORMATO_COMPOSTO"
     );
   }
